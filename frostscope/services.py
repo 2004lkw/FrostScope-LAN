@@ -31,18 +31,42 @@ def plan(db, cfg):
     ]
 
 
-def directory(db):
+def results(db, kind="all", availability="all"):
+    """The selected protocol scopes every count. Availability selects the displayed rows."""
+    counts = dict(reachable=0, seen=0, closed=0, unknown=0, never=0, all=0)
+    if (kind != "all" and kind not in PROTOCOLS) or availability not in counts:
+        raise ValueError("Choose a valid service and availability filter.")
     cfg = settings(db)
     active = set(plan(db, cfg))
     denied = scope.blocked(cfg["exclude"])
-    data = rows(db, "SELECT * FROM services ORDER BY last DESC,ip,kind")
-    for item in data:
+    checked = set()
+    selected = []
+    for item in rows(db, "SELECT * FROM services ORDER BY last DESC,ip,kind"):
+        if kind != "all" and kind != item["kind"]:
+            continue
         ip, port = item["ip"], item["port"]
+        checked.add(ip)
         item["monitored"] = (ip, item["kind"], port) in active
         item["excluded"] = (ip, None) in denied or (ip, port) in denied
-        item["protocol"] = PROTOCOLS[item["kind"]]
-        item["transport"] = "UDP" if item["kind"] == "snmp" else "TCP"
-    return data
+        item["responding"] = item["monitored"] and item["state"] in POSITIVE
+        # A previous response stays in history after a timeout or a port change.
+        matches = {"all", "seen" if item["last"] is not None else "never"}
+        if item["responding"]:
+            matches.add("reachable")
+        if item["state"] in ("unknown", "closed"):
+            matches.add(item["state"])
+        for match in matches:
+            counts[match] += 1
+        if availability in matches:
+            item["protocol"] = PROTOCOLS[item["kind"]]
+            item["transport"] = "UDP" if item["kind"] == "snmp" else "TCP"
+            selected.append(item)
+    return dict(
+        devices=len(devices(db, cfg)) if kind == "all" else len(checked),
+        checkedDevices=len(checked),
+        counts=counts,
+        items=selected,
+    )
 
 
 def discovery(msg_id):

@@ -240,7 +240,7 @@ async function changeUpdate(action,value){
 document.addEventListener("change",e=>{
   if(e.target.id==="autoUpdate")changeUpdate("automatic",e.target.checked).catch(problem);
 });
-let serviceState="all",serviceType="all";
+let serviceState="reachable",serviceType="all";
 function serviceOptions(c){
   const field=(k,n)=>textField(k,n,c[k],'type="number" min="0" max="65535" required');
   return `<section class="panel"><h2>Services</h2>
@@ -252,20 +252,51 @@ function serviceOptions(c){
     ${area("service_devices","Additional known device IPs",c.service_devices,2)}
     <small>Devices in the web directory are included. Add individual IPs from your scope, separated by commas. Network exclusions apply.</small></details></section>`;
 }
+const serviceNames={all:"All services",ssh:"SSH",rdp:"RDP",telnet:"Telnet",snmp:"SNMPv3"};
+const availabilityNames={reachable:"Responding",seen:"All-time seen",closed:"Closed",unknown:"Unknown",never:"Never seen",all:"All results"};
+const serviceQuery=()=>new URLSearchParams({kind:serviceType,availability:serviceState}).toString();
+const checkLabel=state=>({open:"TCP open",closed:"TCP closed",responded:"SNMPv3 reply",unknown:"Unknown"})[state]||state;
+
+function serviceRow(s){
+  const status=s.responding?"online":s.state==="unknown"?"missing":"";
+  const inactive=s.monitored?"":`<small>${s.excluded?"Excluded":"Unmonitored"}</small>`;
+  return `<tr><td class="mono">${esc(s.ip)}</td><td><b>${esc(s.protocol)}</b></td>
+    <td class="mono">${s.port}/${s.transport}</td>
+    <td><span class="pill ${status}"><i></i>${esc(checkLabel(s.state))}</span>${inactive}</td>
+    <td>${esc(date(s.first))}</td><td title="${esc(date(s.last))}">${esc(age(s.last))}</td>
+    <td title="${esc(date(s.checked))}">${esc(age(s.checked))}</td></tr>`;
+}
+
 async function servicesView(){
-  const data=await api("services"),all=data.items;
-  const active=s=>s.monitored&&["open","responded"].includes(s.state);
-  const counts={all:all.length,reachable:all.filter(active).length,seen:all.filter(s=>s.last).length,unknown:all.filter(s=>s.state==="unknown").length};
-  const rows=all.filter(s=>(serviceType==="all"||s.kind===serviceType)&&(serviceState==="all"||serviceState==="seen"&&s.last||serviceState==="reachable"&&active(s)||serviceState===s.state));
-  const select=(id,label,map,v)=>`<select id="${id}" aria-label="${label}">${Object.entries(map).map(([k,n])=>opt(k,n,v)).join("")}</select>`;
-  return heading("Services",`${num(data.devices)} known devices in scope · ${num(counts.reachable)} responding services`,db.active?`<span class="pill">Scan in progress</span>`:btn("service-scan","Check services","sync","primary"))+
-  `<section class="panel"><h2>Availability</h2><p>SSH, Telnet and RDP show TCP port availability only. SNMPv3 uses a discovery request without credentials. An unanswered request is unknown. Check the last seen time before relying on an older result.</p>
-    <div class="row wrap">${select("serviceType","Service",{"all":"All services",ssh:"SSH",rdp:"RDP",telnet:"Telnet",snmp:"SNMPv3"},serviceType)}
-    ${select("serviceState","Availability",{"all":`All results (${counts.all})`,reachable:`Responding (${counts.reachable})`,seen:`All-time seen (${counts.seen})`,unknown:`Unknown (${counts.unknown})`,closed:"Closed"},serviceState)}
-    ${btn("settings","Settings","settings")} ${btn("export-services","Export all","download")}</div></section>
-    <section><div class="section"><h2>Results <small>${rows.length}</small></h2></div>
-    ${rows.length?`<div class="tablebox"><table><thead><tr><th>Device</th><th>Service</th><th>Port</th><th>Last result</th><th>First seen</th><th>Last seen</th><th>Checked</th></tr></thead><tbody>
-    ${rows.map(s=>`<tr><td class="mono">${esc(s.ip)}</td><td><b>${esc(s.protocol)}</b></td><td class="mono">${s.port}/${s.transport}</td><td><span class="pill capitalize ${active(s)?"online":s.state==="unknown"?"missing":""}"><i></i>${esc(s.state)}</span>${s.monitored?"":`<small>${s.excluded?"Excluded":"Unmonitored"}</small>`}</td><td>${esc(date(s.first))}</td><td title="${esc(date(s.last))}">${esc(age(s.last))}</td><td title="${esc(date(s.checked))}">${esc(age(s.checked))}</td></tr>`).join("")}</tbody></table></div>`:empty(all.length?"No matching checks":"No service results yet",all.length?"Change the filters to see other checks.":"Run Check services or add a known device in Settings.")}</section>`;
+  const {counts,items,checkedDevices}=await api("services?"+serviceQuery());
+  const select=(id,label,choices,value)=>`<select id="${id}" aria-label="${label}">${
+    Object.entries(choices).map(([k,n])=>opt(k,n,value)).join("")
+  }</select>`;
+  const options=Object.fromEntries(Object.entries(availabilityNames).map(([key,name])=>[key,`${name} (${num(counts[key])})`]));
+  const name=serviceNames[serviceType];
+  const addresses=`${num(checkedDevices)} IP ${checkedDevices===1?"address":"addresses"} checked`;
+  const summary=`${name} · ${addresses} · ${num(counts.reachable)} responding ${counts.reachable===1?"port":"ports"} at last check`;
+  const note=serviceType==="snmp"?"SNMPv3 requires a discovery reply. An unanswered check is unknown.":
+    serviceType==="all"?"SSH, Telnet and RDP check whether a TCP port accepts connections. The application on that port is unverified. SNMPv3 requires a discovery reply.":
+    `TCP open means the configured ${name} port accepted a connection. Another application could be using that port.`;
+  const noMatches=!counts.all?empty(`No ${serviceType==="all"?"service":name} checks yet`,"Run Check services or review the ports and devices in Settings."):
+    serviceState==="reachable"?empty("No responding ports","Choose All results to review past checks, including closed and unknown ports."):
+    empty("No matching checks","Change the availability filter to see other results.");
+  return heading("Services",summary,db.active?`<span class="pill">Scan in progress</span>`:btn("service-scan","Check services","sync","primary"))+
+    `<section class="panel"><h2>Availability</h2><p>${esc(note)}</p>
+      <div class="row wrap">${select("serviceType","Service",serviceNames,serviceType)}
+      ${select("serviceState","Availability",options,serviceState)}
+      ${btn("settings","Settings","settings")} ${btn("export-services","Export","download")}</div></section>
+    <section><div class="section"><h2>Results <small>${num(items.length)}</small></h2></div>
+    ${items.length?`<div class="tablebox"><table><thead><tr><th>Device</th><th>Service check</th><th>Port</th><th>Last result</th><th>First seen</th><th>Last seen</th><th>Checked</th></tr></thead><tbody>
+    ${items.map(serviceRow).join("")}</tbody></table></div>`:noMatches}</section>`;
+}
+
+function exportServices(){
+  const links=query=>`<div class="row wrap"><a class="button" href="/api/services/export.csv${query}" download>Download CSV</a><a class="button" href="/api/services/export.html${query}" download>Download HTML</a></div>`;
+  const filtered=serviceType!=="all"||serviceState!=="all";
+  showDialog("Export service results",`${filtered?`<p>${esc(serviceNames[serviceType])} · ${esc(availabilityNames[serviceState])}</p>${links("?"+esc(serviceQuery()))}`:""}
+    <p>All services and results</p>${links("")}`);
 }
 document.addEventListener("change",e=>{
   if(e.target.name==="services")$("#serviceOptions").open=e.target.checked;
@@ -394,7 +425,7 @@ async function action(b){
       break;
     }
     case "service-scan":await api("scan",{mode:"services"});await reload();notice("Checking known devices");break;
-    case "export-services":showDialog("Export all service results",'<div class="row wrap"><a class="button" href="/api/services/export.csv" download>Download CSV</a><a class="button" href="/api/services/export.html" download>Download HTML</a></div>');break;
+    case "export-services":exportServices();break;
     case "target":await go("scan");break;
     case "table":case "tiles":layout=op;await render(true);break;
     case "detail":await go("site/"+id);break;
@@ -421,7 +452,7 @@ async function action(b){
       const list=await api("runs/"+id);
       const checks=db.settings.services?await api("runs/"+id+"/services"):[];
       showDialog(`Scan #${r.id}`,`<p>${date(r.started)} · ${r.state}</p><pre>${esc(r.ranges)}\n${esc(r.ports)}</pre>
-        <p>${r.hits} web responses · ${r.added} new websites · ${checks.length} service checks</p>${checks.map(x=>`<div class="event"><b>${esc(x.ip)}:${x.port} · ${esc(x.kind.toUpperCase())}</b>${esc(x.state)}</div>`).join("")}${list.map(v=>`<div class="event"><a href="#site/${v.site}" data-do="close">${esc(addressOf(v))}</a>${v.code||esc(v.state)}</div>`).join("")}`);
+        <p>${r.hits} web responses · ${r.added} new websites · ${checks.length} service checks</p>${checks.map(x=>`<div class="event"><b>${esc(x.ip)}:${x.port} · ${esc(serviceNames[x.kind])} check</b>${esc(checkLabel(x.state))}</div>`).join("")}${list.map(v=>`<div class="event"><a href="#site/${v.site}" data-do="close">${esc(addressOf(v))}</a>${v.code||esc(v.state)}</div>`).join("")}`);
       break;
     }
     case "sync":case "refresh":await api("pihole",{action:op});await reload();break;

@@ -1,9 +1,18 @@
-FrostScope v0.2.0 adds signed app updates, destination-aware website results, a separate Custom name column, Named and Needs a name filters, and optional SSH, Telnet, RDP and SNMPv3 availability checks.
+FrostScope v0.2.1 fixes misleading service counts and separates responding ports from unsuccessful checks.
 
-### Upgrade an existing installation
+- **Services** opens on **Responding**. Closed, unknown, excluded and unmonitored results stay in history.
+- Selecting RDP, SSH, Telnet or SNMPv3 limits the counts to that service. Use **Never seen** to review ports that have never responded.
+- **TCP open** means a port accepted a connection. The application using the port is unverified.
+- CSV and HTML exports can follow your filters or include all service results.
+
+### Updating from v0.2.0
+
+Use **Settings → Updates → Check for updates → Update now** and sign back in after the restart. This signed update works with the v0.2.0 Docker image. Automatic updates will pick it up at the next scheduled check while idle. Existing settings and service history are preserved.
+
+### Upgrading from v0.1.0
 
 1. Wait for scans and DNS sync to finish and download a database backup from Settings.
-2. Import the matching Docker archive below. In the existing stack change the image to `ghcr.io/2004lkw/frostscope-lan:0.2.0`. Preserve the port mapping, volume, environment and stack name. Leave image re-pulling off.
+2. Import the matching Docker archive below. In the existing stack change the image to `ghcr.io/2004lkw/frostscope-lan:0.2.1`. Preserve the port mapping, volume, environment and stack name. Leave image re-pulling off.
 3. Update the stack and sign in again. Refresh older results with your next scan. Enable **Services** or **Automatic updates** in Settings if desired. Future compatible app releases can be installed in Settings. The launcher handles the signed `.fsu` asset automatically.
 
 ### Install with Portainer

@@ -119,6 +119,71 @@ class Directory(unittest.TestCase):
         self.assertEqual((row["HTTP status of website"], row["HTTP status at /"]), ("200", "301"))
         self.assertEqual((row["Page title or device"], row["Label"]), ("Console", "Lab router"))
 
+    def mixed_services(self):
+        peers = [f"192.168.50.{n}" for n in range(21, 25)]
+        cfg = dict(
+            services=True,
+            scheduled=False,
+            service_devices=",".join(peers),
+            exclude=peers[2] + ":3389",
+        )
+        self.assertEqual(self.client.post("/api/settings", json=cfg).status_code, 200)
+        with self.store.open(True) as db:
+            for kind, port, state in (
+                ("ssh", 22, "open"),
+                ("snmp", 161, "responded"),
+                ("telnet", 23, "closed"),
+            ):
+                services.save(db, 1, (peers[3], kind, port), state)
+            # A retired port, an excluded port and a previous reply are history only.
+            services.save(db, 1, (IP, "rdp", 3390), "open")
+            services.save(db, 1, (IP, "rdp", 3389), "open")
+            services.save(db, 1, (peers[0], "rdp", 3389), "open")
+            services.save(db, 2, (peers[0], "rdp", 3389), "unknown")
+            services.save(db, 1, (peers[1], "rdp", 3389), "closed")
+            services.save(db, 1, (peers[2], "rdp", 3389), "open")
+
+    def test_protocol_totals_and_available_rows(self):
+        self.mixed_services()
+        overall = self.client.get("/api/services?availability=reachable").json
+        self.assertEqual(overall["counts"]["reachable"], 3)
+        self.assertEqual({s["kind"] for s in overall["items"]}, {"rdp", "ssh", "snmp"})
+        expected = dict(all=5, reachable=1, unknown=1, closed=1, seen=4, never=1)
+        for availability, count in expected.items():
+            with self.subTest(availability=availability):
+                data = self.client.get(f"/api/services?kind=rdp&availability={availability}").json
+                self.assertEqual(data["counts"], expected)
+                self.assertEqual(data["checkedDevices"], 4)
+                self.assertEqual(len(data["items"]), count)
+                self.assertTrue(all(s["kind"] == "rdp" for s in data["items"]))
+                if availability == "reachable":
+                    item = data["items"][0]
+                    self.assertEqual((item["ip"], item["port"]), (IP, 3389))
+                    self.assertTrue(item["responding"])
+                elif availability == "unknown":
+                    self.assertIsNotNone(data["items"][0]["last"])
+                    self.assertFalse(data["items"][0]["responding"])
+        self.assertEqual(
+            self.client.get("/api/services?kind=telnet&availability=reachable").json["items"], []
+        )
+
+    def test_service_export_and_invalid_filters(self):
+        self.mixed_services()
+        query = "?kind=rdp&availability=reachable"
+        response = self.client.get("/api/services/export.csv" + query)
+        records = list(csv.DictReader(io.StringIO(response.data.decode("utf-8-sig"))))
+        self.assertEqual(
+            [(r["Device"], r["Port"], r["Service"]) for r in records], [(IP, "3389", "RDP")]
+        )
+        html = self.client.get("/api/services/export.html" + query).data
+        self.assertIn(b"RDP", html)
+        self.assertNotIn(b"SSH", html)
+        self.assertNotIn(b"3390", html)
+        self.assertIn(b"SSH", self.client.get("/api/services/export.csv").data)
+        for path in ("/api/services", "/api/services/export.csv"):
+            for invalid in ("?kind=bogus", "?availability=bogus"):
+                self.assertEqual(self.client.get(path + invalid).status_code, 400)
+
     def test_service_scope_and_history(self):
         self.assertEqual(self.client.get("/api/services").status_code, 404)
         for wrong in ["192.168.50.1-192.168.50.7", "10.0.0.1", "example.org"]:

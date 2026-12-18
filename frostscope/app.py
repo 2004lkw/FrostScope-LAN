@@ -134,20 +134,21 @@ def create(directory_path=None, password=None, scheduler=False):
                 portCount=len(scope.ports(cfg["ports"])),
             )
 
-    @app.get("/api/services")
-    def list_services():
-        with store.open() as db:
-            cfg = settings(db)
-            if not cfg["services"]:
-                abort(404)
-            return jsonify(devices=len(services.devices(db, cfg)), items=services.directory(db))
-
-    @app.get("/api/services/export.<fmt>")
-    def export_services(fmt):
+    def service_results():
         with store.open() as db:
             if not settings(db)["services"]:
                 abort(404)
-            return transfer.service_file(services.directory(db), fmt)
+            return services.results(
+                db, request.args.get("kind", "all"), request.args.get("availability", "all")
+            )
+
+    @app.get("/api/services")
+    def list_services():
+        return jsonify(service_results())
+
+    @app.get("/api/services/export.<fmt>")
+    def export_services(fmt):
+        return transfer.service_file(service_results()["items"], fmt)
 
     @app.get("/api/runs/<int:rid>/services")
     def services_in_run(rid):

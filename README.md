@@ -24,7 +24,7 @@ HTTP traffic includes your dashboard passphrase, session and directory data with
 
 ### Registry and Compose alternative
 
-Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.2.0`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the two environment variables above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.2.0 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.2.1`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the two environment variables above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.2.1 .` followed by `docker compose -f portainer-offline.yaml up -d`.
 
 ## First run
 
@@ -57,6 +57,8 @@ Enable **Settings → Services** to check devices in your web directory and any 
 
 **SSH**, **Telnet** and **RDP** use a TCP connection check on ports 22, 23 and 3389 by default. Open means the port accepted a connection. This cannot identify the application or verify login access. **SNMPv3** uses an empty [engine discovery request](https://www.rfc-editor.org/rfc/rfc3414#section-4) on UDP 161. No passwords or community strings are used. Only a matching report counts. Silence, filtered responses and timeouts are **Unknown**. Service checks preserve first and last response times, per-run results and CSV/HTML exports.
 
+Services opens on **Responding**. This view includes monitored ports that were open or returned a matching SNMPv3 reply at their last check. Pick a service to limit the counts, results and filtered exports to that service. **All-time seen** retains previous responses even if a later check failed. **Never seen** shows checks that have never succeeded. **All results** also includes older, excluded and unmonitored checks. Use **Export** for the current filters or for the entire service history.
+
 ## Pi-hole Sync
 
 This optional plugin uses the [Pi-hole v6 API](https://docs.pi-hole.net/api/). It only manages **local DNS hosts and CNAME records**. It leaves adlists, DHCP, clients, query history, blocking settings and upstream servers alone.
@@ -84,7 +86,7 @@ Use HTTPS with verified certificates or a verified per-server fingerprint wherev
 
 ### First upgrade from 0.1.0
 
-Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.2.0`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
+Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.2.1`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
 
 ### In-app updates
 

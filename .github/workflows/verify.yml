@@ -23,7 +23,7 @@ jobs:
           FROSTSCOPE_LAN_IP: 127.0.0.1
           FROSTSCOPE_PASSWORD: ci-only-loopback-smoke
         run: |
-          docker build -t ghcr.io/2004lkw/frostscope-lan:0.2.0 .
+          docker build -t ghcr.io/2004lkw/frostscope-lan:0.2.1 .
           docker compose -f portainer-offline.yaml up -d --wait --wait-timeout 70
           curl -fsS http://127.0.0.1:8720/api/session
           docker compose -f portainer-offline.yaml down
@@ -38,4 +38,4 @@ jobs:
               -e FTLCONF_misc_privacylevel=3 -e FTLCONF_webserver_port=80 pihole/pihole:latest
           done
           docker run --rm --network frost-test -e GITHUB_ACTIONS=true -e PYTHONPATH=/app \
-            -v "$PWD/tests:/tests:ro" ghcr.io/2004lkw/frostscope-lan:0.2.0 python /tests/live_dns.py
+            -v "$PWD/tests:/tests:ro" ghcr.io/2004lkw/frostscope-lan:0.2.1 python /tests/live_dns.py

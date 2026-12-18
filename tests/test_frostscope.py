@@ -17,7 +17,9 @@ class ScopeTests(unittest.TestCase):
     def test_target(self):
         cfg = dict(scope.DEFAULTS, exclude="192.168.50.1 192.168.50.3:443")
         pairs = scope.plan(cfg, dict(ranges="192.168.50.1-192.168.50.3", ports="442-443,443"))
-        self.assertEqual(set(pairs), {("192.168.50.2", 442), ("192.168.50.2", 443), ("192.168.50.3", 442)})
+        self.assertEqual(
+            set(pairs), {("192.168.50.2", 442), ("192.168.50.2", 443), ("192.168.50.3", 442)}
+        )
         for ip in (
             "127.0.0.1",
             "198.51.100.1",
