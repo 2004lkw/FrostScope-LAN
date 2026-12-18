@@ -1,0 +1,350 @@
+import csv
+import hmac
+import logging
+import os
+import secrets
+import sqlite3
+import threading
+from collections import deque
+from contextlib import closing
+from datetime import timedelta
+
+from flask import Flask, abort, jsonify, request, send_from_directory, session
+from werkzeug.exceptions import HTTPException
+
+from . import VERSION, pihole, scope, services, transfer
+from .jobs import Jobs
+from .store import Store, directory, event, get, now, put, rows, settings
+from .updates import Updates
+
+
+def create(directory_path=None, password=None, scheduler=False):
+    app = Flask(__name__, static_url_path="/assets")
+    app.config.update(
+        SECRET_KEY=secrets.token_bytes(40),
+        MAX_CONTENT_LENGTH=5 * 1024 * 1024,
+        SESSION_COOKIE_NAME="frostscope",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Strict",
+        PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+    )
+    password = password or os.environ.get("FROSTSCOPE_PASSWORD")
+    if not password or len(password) < 12:
+        raise ValueError("Set FROSTSCOPE_PASSWORD to a unique passphrase of 12 or more characters.")
+    store = Store(directory_path or os.getenv("FROSTSCOPE_DATA", "data"))
+    jobs = Jobs(store)
+    plugin = pihole.Plugin(store)
+    updates = Updates(store, jobs, plugin)
+    app.extensions.update(store=store, jobs=jobs, plugin=plugin, updates=updates)
+    failures = deque()
+    auth_lock = threading.Lock()
+
+    @app.before_request
+    def protect():
+        if not request.path.startswith("/api/"):
+            return
+        if request.method not in ("GET", "HEAD") and request.headers.get("X-FrostScope") != "1":
+            abort(403)
+        if request.path not in ("/api/login", "/api/session") and not session.get("ok"):
+            abort(401)
+        if jobs.restarting and request.method == "POST":
+            abort(503)
+
+    @app.after_request
+    def headers(r):
+        r.headers["X-Content-Type-Options"] = "nosniff"
+        r.headers["Referrer-Policy"] = "no-referrer"
+        r.headers["Cache-Control"] = "no-store"
+        r.headers["Content-Security-Policy"] = (
+            "default-src 'none'; connect-src 'self'; script-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' about:; "
+            "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+        )
+        return r
+
+    @app.errorhandler(Exception)
+    def fail(e):
+        if isinstance(e, HTTPException):
+            return jsonify(error=e.description), e.code
+        if isinstance(e, ValueError):
+            return jsonify(error=str(e)[:220]), 400
+        if isinstance(e, (TypeError, KeyError, OverflowError, csv.Error)):
+            return jsonify(error="Invalid input."), 400
+        logging.exception("Request failed")
+        return jsonify(error="Request failed. Check the container log."), 500
+
+    def body():
+        data = request.get_json()
+        if not isinstance(data, dict):
+            raise ValueError("Expected an object.")
+        return data
+
+    @app.get("/")
+    def index():
+        return send_from_directory(app.static_folder, "index.html")
+
+    @app.get("/api/session")
+    def auth():
+        return jsonify(ok=bool(session.get("ok")), version=VERSION)
+
+    @app.post("/api/login")
+    def login():
+        with auth_lock:
+            while failures and failures[0] < now() - 60:
+                failures.popleft()
+            if len(failures) >= 12:
+                abort(429)
+            if not hmac.compare_digest(str(body().get("password", "")).encode(), password.encode()):
+                failures.append(now())
+                return jsonify(error="Incorrect passphrase."), 401
+            failures.clear()
+        session.clear()
+        session.update(ok=True)
+        session.permanent = True
+        return jsonify(ok=True)
+
+    @app.post("/api/logout")
+    def logout():
+        session.clear()
+        return jsonify(ok=True)
+
+    @app.get("/api/state")
+    def state():
+        with store.open() as db:
+            cfg = settings(db)
+            sites = directory(db)
+            for s in sites:
+                s["has_preview"] = bool(s.pop("preview"))
+            return jsonify(
+                settings=cfg,
+                updates=updates.status(db),
+                version=VERSION,
+                sites=sites,
+                ready=get(db, "ready", False),
+                next=jobs.next_run(db),
+                active=jobs.active,
+                runs=rows(db, "SELECT * FROM runs ORDER BY id DESC LIMIT 100"),
+                events=rows(
+                    db,
+                    """SELECT e.*,s.ip,s.port FROM events e LEFT JOIN sites s ON s.id=e.site
+                                  ORDER BY e.id DESC LIMIT 250""",
+                ),
+                pluginBusy=plugin.lock.locked(),
+                addresses=len(scope.ips(cfg["ranges"])),
+                portCount=len(scope.ports(cfg["ports"])),
+            )
+
+    @app.get("/api/services")
+    def list_services():
+        with store.open() as db:
+            cfg = settings(db)
+            if not cfg["services"]:
+                abort(404)
+            return jsonify(devices=len(services.devices(db, cfg)), items=services.directory(db))
+
+    @app.get("/api/services/export.<fmt>")
+    def export_services(fmt):
+        with store.open() as db:
+            if not settings(db)["services"]:
+                abort(404)
+            return transfer.service_file(services.directory(db), fmt)
+
+    @app.get("/api/runs/<int:rid>/services")
+    def services_in_run(rid):
+        with store.open() as db:
+            if not settings(db)["services"]:
+                abort(404)
+            return jsonify(
+                rows(
+                    db,
+                    "SELECT ip,kind,port,state FROM service_observations WHERE run=? ORDER BY ip,kind",
+                    (rid,),
+                )
+            )
+
+    @app.get("/api/runs/<int:rid>")
+    def observations(rid):
+        with store.open() as db:
+            return jsonify(
+                rows(
+                    db,
+                    """SELECT o.*,s.ip,s.port,s.url,s.landing,s.title,s.label FROM observations o
+                            JOIN sites s ON s.id=o.site WHERE run=? ORDER BY site""",
+                    (rid,),
+                )
+            )
+
+    @app.get("/api/sites/<int:sid>")
+    def detail(sid):
+        with store.open() as db:
+            row = db.execute("SELECT preview FROM sites WHERE id=?", (sid,)).fetchone()
+            if not row:
+                abort(404)
+            return jsonify(
+                preview=row["preview"],
+                events=rows(db, "SELECT * FROM events WHERE site=? ORDER BY id DESC", (sid,)),
+                recent=rows(
+                    db,
+                    """SELECT o.*,r.started FROM observations o JOIN runs r ON r.id=o.run
+                           WHERE o.site=? ORDER BY run DESC LIMIT 40""",
+                    (sid,),
+                ),
+            )
+
+    @app.post("/api/sites/<int:sid>")
+    def patch(sid):
+        data = body()
+        with jobs.lock, store.open(True) as db:
+            old = db.execute("SELECT * FROM sites WHERE id=?", (sid,)).fetchone()
+            if not old:
+                abort(404)
+            for field, limit in (("label", 90), ("category", 40), ("notes", 1000)):
+                if field in data:
+                    db.execute(
+                        f"UPDATE sites SET {field}=? WHERE id=?", (str(data[field]).strip()[:limit], sid)
+                    )
+            if "favorite" in data:
+                db.execute("UPDATE sites SET favorite=? WHERE id=?", (bool(data["favorite"]), sid))
+            if "excluded" in data:
+                cfg = settings(db)
+                text = old["ip"] + ":" + str(old["port"])
+                parts = scope.items(cfg["exclude"])
+                if data["excluded"]:
+                    if text not in parts:
+                        parts.append(text)
+                else:
+                    parts = [p for p in parts if p != text]
+                cfg["exclude"] = "\n".join(parts)
+                deny = scope.blocked(cfg["exclude"])
+                if not data["excluded"] and (old["ip"], None) in deny:
+                    raise ValueError("Remove the matching IP or range in Settings first.")
+                jobs.deny = deny
+                put(db, "settings", cfg)
+                event(db, sid, "Excluded" if data["excluded"] else "Included", text)
+        return jsonify(ok=True)
+
+    @app.post("/api/order")
+    def order():
+        ids = body()["ids"]
+        if not isinstance(ids, list) or len(ids) > 20000:
+            raise ValueError("Invalid order.")
+        with store.open(True) as db:
+            db.executemany("UPDATE sites SET position=? WHERE id=?", enumerate(ids, 1))
+        return jsonify(ok=True)
+
+    @app.post("/api/settings")
+    def configure():
+        incoming = body()
+        with jobs.lock, store.open(True) as db:
+            old = settings(db)
+            cfg = scope.validate({**old, **incoming})
+            if plugin.lock.locked() and not cfg["pihole"]:
+                raise ValueError("Wait for Pi-hole Sync to finish.")
+            if jobs.active and any(
+                old[k] != cfg[k]
+                for k in (
+                    "ranges",
+                    "ports",
+                    "workers",
+                    "timeout",
+                    "misses",
+                    "previews",
+                    "services",
+                    "service_devices",
+                    "telnet",
+                    "ssh",
+                    "rdp",
+                    "snmp",
+                )
+            ):
+                raise ValueError("Finish or stop the current scan before changing its scope.")
+            if not cfg["previews"]:
+                db.execute("UPDATE sites SET preview=''")
+            put(db, "settings", cfg)
+            put(db, "ready", True)
+            jobs.deny = scope.blocked(cfg["exclude"])
+            event(
+                db,
+                None,
+                "Settings saved",
+                f"{len(scope.ips(cfg['ranges'])):,} addresses · {len(scope.ports(cfg['ports']))} ports",
+            )
+        return jsonify(ok=True)
+
+    @app.post("/api/updates")
+    def update():
+        data = body()
+        if data.get("action") not in ("check", "install", "rollback", "automatic"):
+            abort(400)
+        updates.change(data["action"], data.get("value"))
+        with store.open() as db:
+            return jsonify(updates.status(db))
+
+    @app.post("/api/scan")
+    def scan():
+        data = body()
+        mode = data.get("mode", "full")
+        if mode not in ("full", "targeted", "services"):
+            abort(400)
+        if mode == "targeted" and not data.get("ranges"):
+            raise ValueError("Provide a target.")
+        return jsonify(id=jobs.start(mode, data if mode == "targeted" else None))
+
+    @app.post("/api/stop")
+    def stop():
+        jobs.stop.set()
+        return jsonify(ok=True)
+
+    @app.post("/api/export")
+    def export():
+        data = body()
+        ids = set(data["ids"])
+        with store.open() as db:
+            selected = [s for s in directory(db) if s["id"] in ids]
+        return transfer.export(selected, data["format"])
+
+    @app.post("/api/import")
+    def upload():
+        if jobs.active:
+            raise ValueError("Wait until the current scan is finished.")
+        with store.open(True) as db:
+            return jsonify(added=transfer.ingest(db, request.files["csv"].read()))
+
+    @app.get("/api/backup")
+    def backup():
+        with store.open() as db, closing(sqlite3.connect(":memory:")) as destination:
+            db.backup(destination)
+            return transfer.download(
+                "frostscope.sqlite3", destination.serialize(), "application/octet-stream"
+            )
+
+    @app.route("/api/pihole", methods=["GET", "POST"])
+    def dns():
+        with store.open() as db:
+            if not settings(db)["pihole"]:
+                abort(404)
+            if request.method == "GET":
+                return jsonify(plugin.view(db))
+            op = body().get("action")
+            if op not in ("refresh", "sync"):
+                abort(400)
+            with jobs.lock:
+                if jobs.restarting:
+                    abort(503)
+                plugin.start(op == "sync")
+            return jsonify(started=True)
+
+    @app.get("/api/pihole/<int:sid>.<fmt>")
+    def dns_file(sid, fmt):
+        with store.open() as db:
+            if not settings(db)["pihole"] or fmt not in ("csv", "json"):
+                abort(404)
+            snap = db.execute("SELECT * FROM dns_snapshots WHERE id=?", (sid,)).fetchone()
+            if not snap:
+                abort(404)
+            return transfer.dns_file(snap, fmt)
+
+    if scheduler:
+        jobs.schedule()
+        updates.schedule()
+    return app

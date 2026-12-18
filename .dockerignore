@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!launcher.py
+!requirements.txt
+!frostscope
+!frostscope/**
+**/__pycache__
+**/*.pyc

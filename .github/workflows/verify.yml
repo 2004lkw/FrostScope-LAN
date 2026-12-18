@@ -1,0 +1,41 @@
+name: Verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: node --check frostscope/static/app.js
+      - name: Smoke test the Compose stack
+        env:
+          FROSTSCOPE_LAN_IP: 127.0.0.1
+          FROSTSCOPE_PASSWORD: ci-only-loopback-smoke
+        run: |
+          docker build -t ghcr.io/2004lkw/frostscope-lan:0.2.0 .
+          docker compose -f portainer-offline.yaml up -d --wait --wait-timeout 70
+          curl -fsS http://127.0.0.1:8720/api/session
+          docker compose -f portainer-offline.yaml down
+      - name: Check DNS merge with two isolated Pi-hole servers
+        run: |
+          docker network create --subnet 172.29.94.0/24 frost-test
+          docker pull pihole/pihole:latest
+          for slot in 11 12; do
+            docker run -d --name "test-$slot" --network frost-test --ip "172.29.94.$slot" \
+              -e FTLCONF_webserver_api_password=disposable-fixture-password \
+              -e FTLCONF_dns_listeningMode=ALL -e FTLCONF_ntp_sync_active=false \
+              -e FTLCONF_misc_privacylevel=3 -e FTLCONF_webserver_port=80 pihole/pihole:latest
+          done
+          docker run --rm --network frost-test -e GITHUB_ACTIONS=true -e PYTHONPATH=/app \
+            -v "$PWD/tests:/tests:ro" ghcr.io/2004lkw/frostscope-lan:0.2.0 python /tests/live_dns.py

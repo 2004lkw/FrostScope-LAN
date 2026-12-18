@@ -1,0 +1,101 @@
+# FrostScope
+
+FrostScope keeps a directory of the HTTP and HTTPS services on your home networks. It runs in one Linux container with a persistent SQLite volume. Use it from your LAN or VPN. The dashboard uses plain HTTP, with no Cloudflare account, certificate setup or external assets.
+
+## Installation
+
+Use a Docker Standalone host with routes to the private networks you want to check. If it runs on a different VLAN from your desktop, its view may differ. FrostScope does not need privileged mode, host networking, a Docker socket or a separate database.
+
+### Portainer without registry credentials
+
+1. From [the latest release](https://github.com/2004lkw/FrostScope-LAN/releases/latest), download **portainer-offline.yaml** and the image archive matching the server. Choose **amd64** for 64-bit Intel or AMD and **arm64** for a 64-bit ARM host such as a Pi running 64-bit Linux. Keep the archive compressed.
+2. In [Portainer → Images → Import](https://docs.portainer.io/user/docker/images/import), upload the matching archive to the Docker environment that will run FrostScope.
+3. In [Stacks → Add stack](https://docs.portainer.io/user/docker/stacks/add), name the stack **frostscope**, select **Upload** and choose the YAML file. Leave image re-pulling off for this offline install.
+4. Under **Environment variables**, set the two required values below. Use the LAN address of the Docker host.
+5. Click **Deploy the stack** and open `http://YOUR-HOST-IP:8720`. Sign in with the passphrase from step 4.
+
+| Variable | What to enter |
+| --- | --- |
+| `FROSTSCOPE_LAN_IP` | Docker host LAN address, for example `192.168.50.20` |
+| `FROSTSCOPE_PASSWORD` | A unique passphrase with at least 12 characters |
+| `FROSTSCOPE_PORT` | Optional dashboard port. Defaults to `8720` |
+
+HTTP traffic includes your dashboard passphrase, session and directory data without transport encryption. Use a trusted private network or an encrypted VPN and a dedicated passphrase. Do not forward this port to the internet. Linked sites control their own certificates, access requirements and browser warnings.
+
+### Registry and Compose alternative
+
+Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.2.0`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the two environment variables above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.2.0 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+
+## First run
+
+Review **Settings → Network scope**. To bring across an earlier scan, use **Data → Import CSV** before the first scheduled run. Imported records start as historical entries. The import accepts the original web endpoints report and FrostScope CSV exports. It does not restore preferences or overwrite live checks.
+
+Select **Save settings** to complete setup. Automatic scans then begin when due. Turn off **Automatic scans** before saving for manual-only operation. **Scan now** always uses the saved scope.
+
+* The starting example covers `192.168.50.1–192.168.50.254` on 16 common web ports every 60 minutes. Adjust it to your network before saving. Known sites are checked first. One scan runs at a time. If a run outlasts its interval the next scan waits for it to finish.
+* Enter comma-separated private IPv4 addresses, inclusive ranges, or CIDRs. Ports accept single values and ranges. Each job is limited to 4,096 IPs, 256 ports and 135,000 combinations. Raw print ports 9100–9102 are reserved. Use only on networks you manage.
+* **Targeted scan** accepts a subset of the configured addresses and a one-time list of web ports. For example, enter `192.168.50.20-192.168.50.22` and `443, 8080-8082`. This does not change the schedule. A site outside the scheduled ports is retained in history until you add that port for regular checks. Stop an active scan before running another.
+* The **⊘** button excludes an IP and port while keeping its history. Use **All-time seen → Excluded** to resume it, or remove an entire IP or range from Settings. An already started request may finish after you exclude a site.
+* **Online** means a web response was received. Sign-in challenges, redirects and error statuses count. The **Pages & sign-ins** filter narrows this view. After one failed check the status is **Missed**, then **Offline** after two by default. Checks of other sites do not count as failures.
+* Each IP and port has one current record. Protocol, title, status and availability changes appear on the details page. The same machine can present many addresses. Sites that only work with a particular hostname, mutual TLS, unsupported web protocols or other ports may be missed.
+
+## The directory
+
+**Website** shows the detected page title. **Custom name** is a separate field. Click a name or dash to edit it. Use **Named** or **Needs a name** to filter your work.
+
+For redirects, FrostScope follows up to five safe hops on the same IP, including a switch to HTTPS on an allowed port. It uses the verified destination URL, title, status and preview. Details and exports retain the original address and response. It skips host changes, excluded ports, HTTPS downgrades, queries, sensitive paths and loops. If a destination cannot be verified the original link remains available. A new scan refreshes older results.
+
+Use **Websites** for the combined directory and **All-time seen** for every record, including excluded and offline sites. Search names, notes, categories, IP addresses, HTTP statuses and ports. Select the information icon to see the site’s timeline, label it, add notes, or run a check for just that site. All external website links open in a new tab.
+
+Star a site to add it to **Home** and drag favorite tiles to reorder them. Disable **Personal homepage** to hide Home and its overview. Turn off the separate **Hover previews** setting to clear cached previews. Previews use a stripped-down reconstruction of the first part of a page. No site scripts, credentials, images or remote styles are loaded. Login-only and JavaScript-rendered sites may show just metadata. Discovery accepts self-signed HTTPS responses without trusting those certificates for authenticated operations.
+
+**Export** downloads a CSV or self-contained HTML file for either the filtered list or all known websites. **Scan history** shows the latest 100 runs, while **Activity** shows 250 recent changes. The site’s own history is retained. A database grows with use, so monitor volume free space.
+
+## Optional services
+
+Enable **Settings → Services** to check devices in your web directory and any individual device IPs you supply within your network scope. The service list has its own **Check services** button and also runs after a full or scheduled scan. A targeted web check stays separate. No services are checked until enabled. Use 0 to turn off one port. The same IP and port exclusions apply across the directory.
+
+**SSH**, **Telnet** and **RDP** use a TCP connection check on ports 22, 23 and 3389 by default. Open means the port accepted a connection. This cannot identify the application or verify login access. **SNMPv3** uses an empty [engine discovery request](https://www.rfc-editor.org/rfc/rfc3414#section-4) on UDP 161. No passwords or community strings are used. Only a matching report counts. Silence, filtered responses and timeouts are **Unknown**. Service checks preserve first and last response times, per-run results and CSV/HTML exports.
+
+## Pi-hole Sync
+
+This optional plugin uses the [Pi-hole v6 API](https://docs.pi-hole.net/api/). It only manages **local DNS hosts and CNAME records**. It leaves adlists, DHCP, clients, query history, blocking settings and upstream servers alone.
+
+1. Use [application passwords](https://docs.pi-hole.net/api/auth/) on each Pi-hole. Compare and download first. Sync requires configuration write access. Pi-hole restricts application passwords by default. Review [the app_sudo setting](https://docs.pi-hole.net/ftldns/configfile/#app_sudo) on each node before deciding whether to allow these broader permissions. Settings managed by Docker environment variables can be read-only.
+2. Set these variables in the FrostScope stack. Repeat for slots 2, 3 and 4. The Compose files already forward all four sets. The application accepts up to 16 slots when the additional variables are passed to the container.
+
+| Variable | Example or purpose |
+| --- | --- |
+| `PIHOLE_1_NAME` | Office |
+| `PIHOLE_1_URL` | `https://192.168.50.10` with no `/admin` path. A private IPv4 address and optional port are accepted. |
+| `PIHOLE_1_PASSWORD` | Per-server Pi-hole application password |
+| `PIHOLE_1_FINGERPRINT` | For self-signed HTTPS, the SHA-256 fingerprint of that server's verified leaf certificate. Hex with or without colons. |
+
+3. Redeploy FrostScope. Under **Settings → Plugins**, enable Pi-hole Sync and save. Use **Fetch & compare** to save a fresh copy and see proposed additions. Download each server's local records in CSV or JSON. The most recent saved snapshot stays available if the server goes offline.
+4. **Sync now** performs a fresh comparison, snapshots each participating server, adds missing entries and verifies the results one server at a time. It skips servers it cannot read. Rerun sync once a server returns. A configuration change can briefly restart Pi-hole DNS service.
+
+The merge is additive. A name with different values of the same record type, incompatible A/AAAA and alias definitions, or different alias TTLs is flagged. Valid A and AAAA entries may coexist. Conflict resolution is manual in Pi-hole. A deletion on one server can be repopulated by another. To intentionally remove a record, remove it on every server before the next sync. Avoid making concurrent edits during a sync. Each write rechecks the destination and sends only the relevant DNS arrays. Pi-hole does not offer a cross-server transaction. If verification fails, recheck the saved backups and run a comparison before retrying.
+
+Use HTTPS with verified certificates or a verified per-server fingerprint wherever possible for Pi-hole. An HTTP API URL sends credentials unencrypted on that network segment. FrostScope never sends those passwords to dashboard clients. Portainer and Docker administrators can inspect environment variables. Keep them out of Git.
+
+## Backups and upgrades
+
+**Settings → Backup database** downloads the SQLite directory including history, previews, notes, preferences and saved DNS records. Keep backups and exports private. Container environment variables, including passwords, need their own backup.
+
+### First upgrade from 0.1.0
+
+Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.2.0`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
+
+### In-app updates
+
+Use **Settings → Updates → Check for updates** to contact the public GitHub Releases API. Check release notes and back up your database before installing. **Update now** downloads a signed, compatible application bundle. **Automatic updates** saves immediately and opts into daily checks and installation when scans and DNS operations are idle. Checks send no directory, network, account or Pi-hole configuration. As with other HTTPS connections, GitHub can see the source address. The dashboard stays on your LAN. The updater needs neither a Docker socket nor registry credentials.
+
+The container verifies an Ed25519 signature, version and runtime before launching the app. The bundled launcher checks startup locally and falls back if it fails. Sign in again after each restart. Once an update succeeds, **Roll back** returns to the previous application and disables automatic installation. Rollback keeps current data. The application version can be newer than the Docker image. Changes to the launcher, base runtime or dependencies require a fresh Docker image in Portainer. Store only backwards-compatible data changes in app-only updates.
+
+Keep the same stack name and named volume across upgrades. Import the new archive and update the image tag for offline installs, or pull the new version from GHCR. Redeploy the stack without deleting the volume. For a full restore, stop FrostScope, preserve the current volume, and copy the backup as `frostscope.sqlite3` into a new empty data volume owned by UID/GID 10001. Mount that volume at `/data` and start FrostScope. The CSV import is for discovery history only.
+
+## Development
+
+Use Python 3.13, install `requirements.txt`, set `FROSTSCOPE_PASSWORD`, then run `python -m frostscope`. Local development binds to loopback by default. The container uses port 8720 internally. Start with a new data directory by setting `FROSTSCOPE_DATA`.
+
+Run `python -m unittest discover -s tests -v` for the local suite. The Verify workflow also checks JavaScript syntax, starts the Compose stack, and runs the DNS merge against two throwaway Pi-hole servers on a separate CI bridge. The release workflow builds and smoke-tests both image architectures and publishes versioned images and downloadable archives for each stable tag. The application bundle signing key is read from the release workflow’s Actions secret. Only the public verification key ships with the image.

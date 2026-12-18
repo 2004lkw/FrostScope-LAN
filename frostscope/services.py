@@ -1,0 +1,143 @@
+"""Optional availability checks for known devices. No sessions or credentials."""
+
+import asyncio
+import secrets
+import socket
+from ipaddress import IPv4Address
+
+from . import scope
+from .store import event, now, rows, settings
+
+PROTOCOLS = {"ssh": "SSH", "telnet": "Telnet", "rdp": "RDP", "snmp": "SNMPv3"}
+POSITIVE = {"open", "responded"}
+
+
+def devices(db, cfg):
+    allowed = scope.ips(cfg["ranges"])
+    known = {r[0] for r in db.execute("SELECT DISTINCT ip FROM sites")}
+    known.update(scope.items(cfg["service_devices"]))
+    return sorted(allowed & known, key=IPv4Address)
+
+
+def plan(db, cfg):
+    if not cfg["services"]:
+        return []
+    deny = scope.blocked(cfg["exclude"])
+    return [
+        (ip, kind, cfg[kind])
+        for ip in devices(db, cfg)
+        for kind in PROTOCOLS
+        if cfg[kind] and (ip, None) not in deny and (ip, cfg[kind]) not in deny
+    ]
+
+
+def directory(db):
+    cfg = settings(db)
+    active = set(plan(db, cfg))
+    denied = scope.blocked(cfg["exclude"])
+    data = rows(db, "SELECT * FROM services ORDER BY last DESC,ip,kind")
+    for item in data:
+        ip, port = item["ip"], item["port"]
+        item["monitored"] = (ip, item["kind"], port) in active
+        item["excluded"] = (ip, None) in denied or (ip, port) in denied
+        item["protocol"] = PROTOCOLS[item["kind"]]
+        item["transport"] = "UDP" if item["kind"] == "snmp" else "TCP"
+    return data
+
+
+def discovery(msg_id):
+    # RFC 3414 section 4. Empty user, engine ID and varbind list.
+    def field(tag, value):
+        return bytes([tag, len(value)]) + value
+
+    empty = field(4, b"")
+    zero = field(2, b"\0")
+    ident = field(2, msg_id.to_bytes(4, "big"))
+    header = field(48, ident + field(2, b"\x10\x00") + field(4, b"\x04") + field(2, b"\x03"))
+    params = field(4, field(48, empty + zero + zero + empty * 3))
+    scoped = field(48, empty * 2 + field(160, ident + zero + zero + field(48, b"")))
+    return field(48, field(2, b"\x03") + header + params + scoped)
+
+
+def report(data, msg_id):
+    # Accept only a correlated plaintext USM Report. Discard all device identifiers.
+    def take(raw, tag):
+        if len(raw) < 2 or raw[0] != tag:
+            raise ValueError
+        length = raw[1]
+        raw = raw[2:]
+        if length >= 128:
+            count = length - 128
+            if count not in (1, 2) or count > len(raw):
+                raise ValueError
+            length = int.from_bytes(raw[:count], "big")
+            raw = raw[count:]
+        if length > len(raw):
+            raise ValueError
+        return raw[:length], raw[length:]
+
+    try:
+        outer, extra = take(data, 48)
+        version, rest = take(outer, 2)
+        header, rest = take(rest, 48)
+        correlation, header = take(header, 2)
+        _, header = take(header, 2)
+        _, header = take(header, 4)
+        model, _ = take(header, 2)
+        security, rest = take(rest, 4)
+        fields, _ = take(security, 48)
+        engine, _ = take(fields, 4)
+        scoped, _ = take(rest, 48)
+        _, scoped = take(scoped, 4)
+        _, scoped = take(scoped, 4)
+        pdu, _ = take(scoped, 168)
+        return (
+            not extra
+            and version == b"\x03"
+            and int.from_bytes(correlation, "big") == msg_id
+            and model == b"\x03"
+            and 5 <= len(engine) <= 32
+            and bool(pdu)
+        )
+    except ValueError:
+        return False
+
+
+async def check(ip, kind, port, timeout):
+    try:
+        async with asyncio.timeout(timeout):
+            if kind == "snmp":
+                loop = asyncio.get_running_loop()
+                msg_id = 0x01000000 + secrets.randbelow(0x7F000000)
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                    sock.setblocking(False)
+                    await loop.sock_connect(sock, (ip, port))
+                    await loop.sock_sendall(sock, discovery(msg_id))
+                    data = await loop.sock_recv(sock, 4096)
+                    return "responded" if report(data, msg_id) else "unknown"
+            _, writer = await asyncio.open_connection(ip, port)
+            writer.close()
+            await writer.wait_closed()
+            return "open"
+    except ConnectionRefusedError:
+        return "unknown" if kind == "snmp" else "closed"
+    except OSError:
+        return "unknown"
+
+
+def save(db, run, item, result):
+    stamp = now()
+    previous = db.execute(
+        "SELECT state,last FROM services WHERE ip=? AND kind=? AND port=?", item
+    ).fetchone()
+    ip, kind, port = item
+    seen = stamp if result in POSITIVE else None
+    db.execute(
+        """INSERT INTO services(ip,kind,port,state,checked,first,last) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(ip,kind,port) DO UPDATE SET state=excluded.state, checked=excluded.checked,
+        first=coalesce(services.first,excluded.first),last=coalesce(excluded.last,services.last)""",
+        (*item, result, stamp, seen, seen),
+    )
+    db.execute("INSERT INTO service_observations VALUES(?,?,?,?,?,?)", (run, *item, result, stamp))
+    if (previous is None or previous["state"] != result) and (seen or (previous and previous["last"])):
+        event(db, None, PROTOCOLS[kind] + " · " + result, f"{ip}:{port}")

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#081321"><title>FrostScope</title>
+<link rel="icon" href="/assets/mark.svg"><link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/app.js" defer></script></head>
+<body>
+<section id="access" hidden>
+<div class="intro"><div class="brand"><img src="/assets/mark.svg" alt="">FrostScope</div>
+<h1>Your network<br>at a glance.</h1>
+<p>Discover local websites and see what’s changed.</p></div>
+<form id="login"><img class="symbol" src="/assets/mark.svg" alt="">
+<h2>Sign in to FrostScope</h2><p>Use the passphrase set in your Docker stack.</p>
+<label>Passphrase<input name="password" type="password" autocomplete="current-password" required></label>
+<button class="primary">Sign in</button><p role="alert" id="loginError"></p></form>
+</section>
+<div id="app" hidden><aside id="sidebar"></aside><div id="shade"></div>
+<main><header id="bar"></header><div id="page"></div></main></div>
+<dialog id="modal"></dialog><div id="tip" hidden></div><div id="notice" role="status" hidden></div>
+<noscript>FrostScope needs JavaScript for its local dashboard.</noscript>
+</body></html>

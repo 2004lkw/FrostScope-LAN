@@ -1,0 +1,168 @@
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.request import ProxyHandler, build_opener
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+import launcher
+import package_app
+from frostscope import VERSION
+from frostscope.app import create
+from frostscope.store import get
+from frostscope.updates import API
+
+NEXT = "999.1.0"
+PASSWORD = "ephemeral-local-fixture"
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.key = Ed25519PrivateKey.generate()
+        self.enterContext(patch.object(launcher, "KEY", self.key.public_key()))
+        with patch.dict(os.environ, FROSTSCOPE_BASE=VERSION):
+            self.app = create(self.root, PASSWORD)
+        self.client = self.app.test_client()
+        self.client.environ_base["HTTP_X_FROSTSCOPE"] = "1"
+        self.client.post("/api/login", json={"password": PASSWORD})
+        self.updates = self.app.extensions["updates"]
+        self.releases = self.updates.releases
+        self.meta = json.dumps(
+            {
+                "tag_name": "v" + NEXT,
+                "draft": False,
+                "prerelease": False,
+                "assets": [{"name": launcher.ASSET, "state": "uploaded"}],
+            }
+        ).encode()
+        self.blob = package_app.bundle(self.key, NEXT)
+        self.network = self.enterContext(
+            patch(
+                "frostscope.updates.download",
+                side_effect=lambda url, limit: self.meta if url == API else self.blob,
+            )
+        )
+
+    def change(self, action, value=None):
+        return self.client.post("/api/updates", json={"action": action, "value": value})
+
+    def test_auth_and_off_by_default(self):
+        self.assertEqual(
+            self.app.test_client().post("/api/updates", headers={"X-FrostScope": "1"}).status_code, 401
+        )
+        self.assertEqual(
+            self.client.post("/api/updates", headers={"X-FrostScope": "0"}).status_code, 403
+        )
+        self.assertEqual(self.change("scheduled").status_code, 400)
+        self.assertEqual(self.change("automatic", "true").status_code, 400)
+        self.updates.change("scheduled")
+        self.network.assert_not_called()
+
+    def test_signed_only_and_version_guards(self):
+        self.assertTrue(self.change("check").json["available"])
+        self.assertEqual(self.change("install", "https://example.org").status_code, 400)
+        with self.assertRaises(ValueError):
+            launcher.verify(self.blob, VERSION)
+        with self.assertRaises(ValueError):
+            launcher.verify(package_app.bundle(Ed25519PrivateKey.generate(), NEXT), NEXT)
+        self.blob = self.blob[:-1] + bytes([self.blob[-1] ^ 1])
+        self.assertEqual(self.change("install", NEXT).status_code, 400)
+        self.assertNotIn("pending", self.releases.state())
+        self.meta = self.meta.replace(launcher.ASSET.encode(), b"other.fsu")
+        self.assertFalse(self.change("check").json["compatible"])
+        self.assertEqual(self.change("install", NEXT).status_code, 400)
+
+    def test_schedule_waits_until_idle_and_preserves_preferences(self):
+        self.assertTrue(self.change("automatic", True).json["automatic"])
+        self.updates.jobs.active = 1
+        self.updates.change("scheduled")
+        self.assertEqual(self.change("install", NEXT).status_code, 400)
+        self.updates.jobs.active = None
+        with self.updates.plugin.lock:
+            self.updates.change("scheduled")
+            self.assertEqual(self.change("install", NEXT).status_code, 400)
+        self.assertEqual(self.network.call_count, 1)
+        self.updates.change("scheduled")
+        self.assertEqual(self.releases.state()["pending"], NEXT)
+        self.assertEqual(self.network.call_count, 2)
+        self.assertEqual(self.client.post("/api/scan", json={}).status_code, 503)
+        self.releases.load(NEXT, self.root / "extracted")
+        self.assertTrue((self.root / "extracted/frostscope/static/app.js").exists())
+        self.assertEqual(self.releases.bundle(NEXT).read_bytes(), self.blob)
+        with self.updates.store.open() as db:
+            self.assertTrue(get(db, "auto_update"))
+
+    def test_invalid_versions(self):
+        for v in ("v1", "1.0.0-alpha", "1.2.3/../../x", "4.5", "01.2.3", None):
+            with self.assertRaises(ValueError):
+                launcher.version(v)
+
+    @unittest.skipIf(os.name == "nt", "POSIX process shutdown is covered by the Linux CI job")
+    def test_real_restart_rollback_and_startup_failure(self):
+        work = self.root / "src"
+        shutil.copytree(launcher.ROOT / "frostscope", work / "frostscope")
+        (work / "frostscope/__init__.py").write_text(f'VERSION = "{NEXT}"\n')
+        self.blob = package_app.bundle(self.key, NEXT, work)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        key = self.key.public_key().public_bytes_raw().hex()
+        boot = f"import launcher as m; m.KEY=m.Ed25519PublicKey.from_public_bytes(bytes.fromhex('{key}')); raise SystemExit(m.supervise())"
+        env = {
+            **os.environ,
+            "PORT": str(port),
+            "FROSTSCOPE_DATA": str(self.root),
+            "FROSTSCOPE_PASSWORD": PASSWORD,
+            "FROSTSCOPE_BIND": "127.0.0.1",
+        }
+        http = build_opener(ProxyHandler({}))
+
+        def wait_for(tag, failed=False):
+            for _ in range(150):
+                state = self.releases.state()
+                if (
+                    state.get("pending")
+                    or state["current"] != tag
+                    or bool(state.get("failure")) != failed
+                ):
+                    time.sleep(0.2)
+                    continue
+                try:
+                    with http.open(f"http://127.0.0.1:{port}/api/session", timeout=1) as r:
+                        if json.load(r)["version"] == tag:
+                            return
+                except OSError:
+                    pass
+                time.sleep(0.2)
+            self.fail("Did not reach " + tag)
+
+        child = subprocess.Popen([sys.executable, "-c", boot], env=env)
+        try:
+            wait_for(VERSION)
+            time.sleep(0.7)
+            self.change("check")
+            self.assertEqual(self.change("install", NEXT).status_code, 200)
+            wait_for(NEXT)
+            self.assertEqual(self.releases.state()["previous"], VERSION)
+            self.updates.jobs.restarting = False
+            with patch("frostscope.updates.VERSION", NEXT):
+                self.assertEqual(self.change("rollback", VERSION).status_code, 200)
+            wait_for(VERSION)
+            (work / "frostscope/__main__.py").write_text("raise SystemExit(2)")
+            self.blob = package_app.bundle(self.key, NEXT, work)
+            self.updates.jobs.restarting = False
+            self.assertEqual(self.change("install", NEXT).status_code, 200)
+            wait_for(VERSION, True)
+        finally:
+            launcher.stop(child)

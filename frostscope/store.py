@@ -1,0 +1,184 @@
+"""Small, transactional, persistent directory. Never store raw HTTP responses."""
+
+import json
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from .scope import DEFAULTS
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS sites(
+ id INTEGER PRIMARY KEY, ip TEXT NOT NULL, port INTEGER NOT NULL,
+ url TEXT NOT NULL, title TEXT DEFAULT '', landing TEXT DEFAULT '', code INTEGER,
+ mime TEXT, preview TEXT DEFAULT '', latency INTEGER, first INTEGER, last INTEGER, checked INTEGER,
+ state TEXT, misses INTEGER DEFAULT 0, successes INTEGER DEFAULT 0, checks INTEGER DEFAULT 0,
+ label TEXT DEFAULT '', category TEXT DEFAULT '', notes TEXT DEFAULT '', favorite INTEGER DEFAULT 0,
+ position INTEGER DEFAULT 0, UNIQUE(ip,port));
+CREATE TABLE IF NOT EXISTS events(
+ id INTEGER PRIMARY KEY, site INTEGER, ts INTEGER, kind TEXT, message TEXT);
+CREATE INDEX IF NOT EXISTS site_events ON events(site,id);
+CREATE TABLE IF NOT EXISTS runs(
+ id INTEGER PRIMARY KEY, mode TEXT, started INTEGER, ended INTEGER, state TEXT,
+ ranges TEXT, ports TEXT, total INTEGER, done INTEGER DEFAULT 0, hits INTEGER DEFAULT 0,
+ added INTEGER DEFAULT 0, message TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS observations(
+ run INTEGER, site INTEGER, state TEXT, code INTEGER, latency INTEGER, PRIMARY KEY(run,site));
+CREATE TABLE IF NOT EXISTS services(
+ ip TEXT, kind TEXT, port INTEGER, state TEXT, checked INTEGER, first INTEGER, last INTEGER,
+ PRIMARY KEY(ip,kind,port));
+CREATE TABLE IF NOT EXISTS service_observations(
+ run INTEGER, ip TEXT, kind TEXT, port INTEGER, state TEXT, checked INTEGER, PRIMARY KEY(run,ip,kind,port));
+CREATE TABLE IF NOT EXISTS dns_snapshots(
+ id INTEGER PRIMARY KEY, node TEXT, address TEXT, ts INTEGER, records TEXT, reason TEXT);
+"""
+
+
+def now():
+    return int(time.time())
+
+
+def rows(db, sql, args=()):
+    return [dict(row) for row in db.execute(sql, args)]
+
+
+def get(db, key, default=None):
+    row = db.execute("SELECT value FROM kv WHERE k=?", (key,)).fetchone()
+    return json.loads(row[0]) if row else default
+
+
+def put(db, key, value):
+    db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", (key, json.dumps(value)))
+
+
+def settings(db):
+    return {**DEFAULTS, **get(db, "settings", {})}
+
+
+def event(db, site, kind, message, ts=None):
+    db.execute(
+        "INSERT INTO events(site,ts,kind,message) VALUES(?,?,?,?)", (site, ts or now(), kind, message)
+    )
+
+
+class Store:
+    def __init__(self, directory):
+        self.path = Path(directory) / "frostscope.sqlite3"
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.open() as db:
+            db.executescript(SCHEMA)
+            present = {row["name"] for row in db.execute("PRAGMA table_info(sites)")}
+            for column, kind in (("landing_code", "INTEGER"), ("landing_mime", "TEXT")):
+                if column not in present:
+                    db.execute(f"ALTER TABLE sites ADD COLUMN {column} {kind}")
+            db.execute("UPDATE runs SET state='interrupted',ended=? WHERE state='running'", (now(),))
+
+    @contextmanager
+    def open(self, write=False):
+        db = sqlite3.connect(self.path, timeout=15)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                if write:
+                    db.execute("BEGIN IMMEDIATE")
+                yield db
+        finally:
+            db.close()
+
+
+def record(db, ip, port, hit, run, miss_limit, ts=None, imported=False):
+    """Only a completed check of this exact pair changes its availability."""
+    stamp = ts or now()
+    old = db.execute("SELECT * FROM sites WHERE ip=? AND port=?", (ip, port)).fetchone()
+    if old is None and not hit:
+        return 0
+    if imported and old:
+        db.execute("UPDATE sites SET first=min(first,?) WHERE id=?", (stamp, old["id"]))
+        return 0
+    new = old is None
+    if new:
+        sid = db.execute(
+            "INSERT INTO sites(ip,port,url,first) VALUES(?,?,?,?)", (ip, port, hit["url"], stamp)
+        ).lastrowid
+        event(db, sid, "Imported" if imported else "Discovered", hit["url"], stamp)
+    else:
+        sid = old["id"]
+    if hit:
+        state = "historical" if imported else "online"
+        if old:
+            if old["state"] in ("offline", "missing", "historical"):
+                event(db, sid, "Online", hit["url"])
+            if old["url"] != hit["url"]:
+                event(db, sid, "URL changed", old["url"] + " → " + hit["url"])
+            if old["title"] and hit["title"] and old["title"] != hit["title"]:
+                event(db, sid, "Title changed", old["title"] + " → " + hit["title"])
+            if old["landing"] != hit.get("landing", ""):
+                event(
+                    db,
+                    sid,
+                    "Destination changed",
+                    (old["landing"] or old["url"]) + " → " + (hit.get("landing") or hit["url"]),
+                )
+            if old["code"] != hit["code"]:
+                event(db, sid, "Status changed", f"HTTP {old['code']} → {hit['code']}")
+        db.execute(
+            """UPDATE sites SET url=?,title=?,code=?,landing=?,landing_code=?,landing_mime=?,mime=?,preview=?,latency=?,
+                      last=?,checked=?,state=?,misses=0,checks=checks+1,successes=successes+1
+                      WHERE id=?""",
+            (
+                hit["url"],
+                hit["title"],
+                hit["code"],
+                hit.get("landing", ""),
+                hit.get("landing_code"),
+                hit.get("landing_mime", ""),
+                hit.get("mime", ""),
+                hit.get("preview", ""),
+                hit.get("latency"),
+                stamp,
+                stamp,
+                state,
+                sid,
+            ),
+        )
+    else:
+        n = old["misses"] + 1
+        state = "offline" if n >= miss_limit else "missing"
+        if state != old["state"]:
+            event(
+                db, sid, "Offline" if state == "offline" else "Missed check", f"{n} consecutive misses"
+            )
+        db.execute(
+            "UPDATE sites SET state=?,misses=?,checked=?,checks=checks+1 WHERE id=?",
+            (state, n, stamp, sid),
+        )
+    if run:
+        db.execute(
+            "INSERT OR REPLACE INTO observations VALUES(?,?,?,?,?)",
+            (
+                run,
+                sid,
+                state,
+                (hit.get("landing_code") or hit.get("code")) if hit else None,
+                hit.get("latency") if hit else None,
+            ),
+        )
+    return int(new)
+
+
+def directory(db):
+    from .scope import blocked, ips, ports
+
+    cfg = settings(db)
+    deny = blocked(cfg["exclude"])
+    scope = ips(cfg["ranges"])
+    numbers = ports(cfg["ports"])
+    sites = rows(db, "SELECT * FROM sites ORDER BY position,id")
+    for s in sites:
+        pair = s["ip"], s["port"]
+        s["excluded"] = pair in deny or (s["ip"], None) in deny
+        s["monitored"] = not s["excluded"] and s["ip"] in scope and s["port"] in numbers
+    return sites

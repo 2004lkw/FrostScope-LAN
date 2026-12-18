@@ -1,0 +1,516 @@
+"use strict";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num=v=>Number(v).toLocaleString();
+const date=v=>v?new Date(v*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Never";
+const age=v=>{let d=Math.max(0,Date.now()/1000-v);return !v?"Never":d<60?"Just now":d<3600?Math.floor(d/60)+" min ago":d<86400?Math.floor(d/3600)+" hr ago":Math.floor(d/86400)+" days ago"};
+const paths={
+ home:"M3 10 12 3l9 7v11h-6v-8H9v8H3Z",sites:"M3 4h18v16H3ZM3 9h18M6 6.5h.1M9 6.5h.1",
+ history:"M4 11a8 8 0 1 1 2 7M4 5v6h6M12 7v5l3 2",
+ activity:"M2 12h5l3-8 4 16 3-8h5",scan:"M3 8V3h5M16 3h5v5M3 16v5h5M21 16v5h-5M2 12h20",
+ runs:"M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1",
+ dns:"M7 3h10v6H7zM4 21h6v-6H4zM14 21h6v-6h-6zM12 9v3M7 15v-3h10v3",
+ services:"M5 4h14v6H5zM5 14h14v6H5zM8 7h1M8 17h1",settings:"M3 6h10M17 6h4M3 18h4M11 18h10M15 4a2 2 0 1 0 .01 0M9 16a2 2 0 1 0 .01 0",
+ logout:"M10 4H4v16h6M10 12h11m-4-4 4 4-4 4",
+ plus:"M12 4v16M4 12h16", arrow:"M5 12h14m-5-5 5 5-5 5",
+ download:"M4 16v5h16v-5M12 3v13m-5-5 5 5 5-5",search:"M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5",
+ star:"m12 2 3 6.6 7 .9-5 5 1.3 7L12 18l-6.3 3.5 1.3-7-5-5 7-.9Z",
+ ban:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12",
+ detail:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v6M12 7h.01",
+ open:"M14 3h7v7M21 3 10 14M10 5H4v15h15v-6",
+ stop:"M6 6h12v12H6z",close:"M5 5l14 14M5 19 19 5",menu:"M3 6h18M3 12h18M3 18h18",
+ grid:"M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+ check:"M4 12l5 5L20 6",back:"M19 12H5m6-6-6 6 6 6",sync:"M20 11a8 8 0 0 0-14-5L3 9M3 4v5h5M4 13a8 8 0 0 0 14 5l3-3M21 20v-5h-5"
+};
+const icon=(k,n=18)=>`<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[k]}"/></svg>`;
+const btn=(action,text,glyph,cls="",id="")=>`<button type="button" class="${cls}" data-do="${action}" data-id="${id}" title="${esc(text)}" aria-label="${esc(text)}">${glyph?icon(glyph):""}${cls.includes("only")?"":`<span>${esc(text)}</span>`}</button>`;
+const opt=(val,label,sel)=>`<option value="${esc(val)}" ${val===sel?"selected":""}>${esc(label)}</option>`;
+const empty=(h,p="")=>`<div class="empty"><div>${icon("scan",26)}</div><h3>${esc(h)}</h3><p>${esc(p)}</p></div>`;
+let db,page="",filter="",net="",query="",sort="name",layout="table",visible=[],renderId=0,previous="",tipTimer,toastTimer,asking=false;
+const find=id=>db.sites.find(s=>s.id===+id);
+const isRedirect=s=>[301,302,303,307,308].includes(s.code);
+const pageTitle=s=>isRedirect(s)&&/^(?:http\s*)?(?:30[12378]\s*)?(?:moved(?: permanently| temporarily)?|found|see other|(?:temporary |permanent )?redirect(?:ing)?)[\s.!…-]*$/i.test(s.title)?"":s.title;
+const nameOf=s=>pageTitle(s)||s.landing||(isRedirect(s)?"Redirect · "+s.ip+":"+s.port:s.ip+":"+s.port);
+const statusOf=s=>s.landing?s.landing_code||"2xx":s.code;
+const addressOf=s=>s.landing||s.ip+":"+s.port;
+const stateLabel={online:"Online",offline:"Offline",missing:"Missed",historical:"Imported",excluded:"Excluded",paused:"Unmonitored"};
+const stateOf=s=>s.excluded?"excluded":!s.monitored&&s.state!=="historical"?"paused":s.state;
+const badge=s=>`<span class="pill ${stateOf(s)}"><i></i>${stateLabel[stateOf(s)]}</span>`;
+const endpoint=(s,txt,url=s.landing||s.url)=>`<a class="external" data-site="${s.id}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(txt)}${icon("open",14)}</a>`;
+const logo=s=>`<span class="avatar tint${s.id%5}">${esc((pageTitle(s)||"").replace(/[^A-Za-z0-9]/g,"").slice(0,2).toUpperCase())||icon("sites")}</span>`;
+const sortIp=ip=>ip.split(".").reduce((n,x)=>256*n+Number(x),0);
+function notice(text,bad=false){
+  clearTimeout(toastTimer);$("#notice").hidden=false;$("#notice").className=bad?"bad":"";$("#notice").textContent=text;
+  toastTimer=setTimeout(()=>$("#notice").hidden=true,bad?8000:3800);
+}
+function lock(){
+  db=null;$("#app").hidden=true;$("#access").hidden=false;$("#modal").close();hidePreview();$("#login input").focus();
+}
+async function api(path,data,file=false){
+  const headers={"X-FrostScope":"1"},params={headers};
+  if(data!==undefined){
+    params.method="POST";
+    if(data instanceof FormData)params.body=data;
+    else {headers["Content-Type"]="application/json";params.body=JSON.stringify(data)}
+  }
+  let r=await fetch("/api/"+path,params);
+  if(!r.ok){
+    if(r.status===401 &&path!=="login")lock();
+    const err=await r.json().catch(()=>({}));
+    throw new Error(err.error||`Request failed (${r.status})`);
+  }
+  return file?r.blob():r.json();
+}
+function showDialog(title,contents){
+  let d=$("#modal");d.innerHTML=`<div class="section"><h2>${esc(title)}</h2>${btn("close","Close","close","only quiet")}</div>${contents}<p class="error" id="modalError" role="alert"></p>`;
+  d.showModal();
+}
+function sidebar(){
+  const links=[...(db.settings.homepage?[["home","Home"]]:[]),["sites","Websites"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["scan","Targeted scan"],...(db.settings.services?[["services","Services"]]:[]),...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[])];
+  const nav=([k,t])=>`<a href="#${k}" class="${page===k?"sel":""}">${icon(k)}${t}${k==="sites"?`<small>${db.sites.filter(s=>s.state==="online"&&!s.excluded).length}</small>`:""}</a>`;
+  $("#sidebar").innerHTML=`<div class="brand"><img src="/assets/mark.svg" alt="">FrostScope</div><nav>
+  <h4>Workspace</h4>${links.map(v=>(v[0]==="scan"?"<h4>Tools</h4>":"")+nav(v)).join("")}
+  </nav><div class="sidefoot">${nav(["settings","Settings"])}<button data-do="logout">${icon("logout")}Sign out</button>
+  <div class="version">FrostScope &nbsp; v${esc(db.version)}</div></div>`;
+  const next=db.active?"Scan in progress":!db.ready?"Set up your first scan":db.next?`Next scan ${db.next*1000<Date.now()?"shortly":new Date(db.next*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}`:"Schedule paused";
+  $("#bar").innerHTML=`${btn("menu","Menu","menu","only quiet mobile")}<div class="crumb">${icon("dns",17)} <span>Home network</span></div>
+   <div class="right"><span class="schedule"><i class="${db.active?"blue":""}"></i>${esc(next)}</span>${db.active?btn("stop","Stop scan","stop","danger"):btn("start","Scan now","scan","primary")}</div>`;
+}
+function directoryView(home){
+  const online=db.sites.filter(s=>s.state==="online"&&!s.excluded);
+  const down=db.sites.filter(s=>["offline","missing"].includes(stateOf(s)));
+  const fresh=db.sites.filter(s=>s.first*1000>Date.now()-86400000);
+  const latest=db.runs[0];
+  const metrics=[[online.length,"Online","online"],[down.length,"Missed or offline","unavailable"],[fresh.length,"New in 24h","new"],[db.sites.length,"All-time seen",""]];
+  const header=home?`<section class="hero">
+   <div class="eyebrow">${new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</div>
+   <h1>Network overview</h1><p>${num(db.addresses)} addresses &nbsp; · &nbsp; ${db.portCount} ports &nbsp; · &nbsp; ${db.settings.scheduled?`Every ${db.settings.interval} min`:"Schedule off"}</p>
+   <div class="stats">${metrics.map(([n,t,k])=>`<button data-do="metric" data-id="${k}"><strong>${num(n)}</strong>${t}</button>`).join("")}</div>
+   </section>`:heading(page==="history"?"All-time seen":"Websites",page==="history"?"Every recorded service, including excluded and offline addresses.":"Your combined web directory. Error responses are included.",btn("target","Targeted scan","scan"));
+  const progress=db.active&&latest?`<div class="progress"><span>Scanning ${num(latest.done)} of ${num(latest.total)} · ${latest.hits} websites</span><progress max="${latest.total||1}" value="${latest.done}"></progress></div>`:"";
+  const favs=home?db.sites.filter(s=>s.favorite):[];
+  const favBlock=home?`<section><div class="section"><h2>${icon("star")} Favorites</h2><small>${favs.length?"Drag tiles to reorder":"Star a website to pin it here"}</small></div>
+   ${favs.length?`<div class="cards" id="favorites">${favs.map(s=>card(s,true)).join("")}</div>`:""}</section>`:"";
+  const networks=[...new Set(db.sites.map(s=>s.ip.split(".").slice(0,3).join(".")))].sort();
+  if(!networks.includes(net))net="";
+  return `${header}${progress}${!db.ready?`<section class="setup"><div><h3>Ready to discover your network?</h3><p>Review your ranges and schedule before starting automatic checks. You can also import a previous report.</p></div>${btn("settings","Review settings","settings","primary")}</section>`:""}
+   ${favBlock}<section><div class="section"><h2>${home?"Websites":"Results"} <small id="count"></small></h2>${btn("export","Export","download")}</div>
+   <div class="toolbar"><div class="search">${icon("search")}<input id="query" value="${esc(query)}" placeholder="Search sites, IPs, ports, tags…" aria-label="Search websites"></div>
+   <select id="status" aria-label="Filter status">${Object.entries({"":"All statuses",online:"Online",available:"Pages & sign-ins",unavailable:"Missed or offline",offline:"Offline",missing:"Missed",historical:"Imported",excluded:"Excluded",paused:"Unmonitored",unnamed:"Needs a name",named:"Named",star:"Favorites",new:"New in 24h"}).map(([k,v])=>opt(k,v,filter)).join("")}</select>
+   <select id="net" aria-label="Filter network">${opt("","All networks",net)+networks.map(n=>opt(n,n+".*",net)).join("")}</select>
+   <select id="sort" aria-label="Sort sites">${Object.entries({name:"Site name",label:"Custom name",ip:"IP address",last:"Last seen",first:"Newest",port:"Port"}).map(([k,v])=>opt(k,v,sort)).join("")}</select>
+   <div class="switcher">${btn("table","List","runs","only "+(layout==="table"?"chosen":""))}${btn("tiles","Tiles","grid","only "+(layout==="tiles"?"chosen":""))}</div></div>
+   <div id="results"></div></section>`;
+}
+function heading(title,sub,actions=""){
+  return `<div class="heading"><div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div>${actions}</div>`;
+}
+function controls(s){
+  return `<div class="actions">${btn("favorite",s.favorite?"Remove favorite":"Add favorite","star","only quiet "+(s.favorite?"gold":""),s.id)}${btn("detail","View details","detail","only quiet",s.id)}${btn("exclude",s.excluded?"Resume checks":"Do not scan again","ban","only quiet "+(s.excluded?"red":""),s.id)}</div>`;
+}
+function card(s,fav=false){
+  return `<article data-key="${s.id}" draggable="${fav}" class="card"><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}${s.label?`<small class="named">${esc(s.label)}</small>`:""}<small title="${esc(addressOf(s))}">${esc(addressOf(s))}</small></div></div><div class="section">${badge(s)}${controls(s)}</div></article>`;
+}
+function results(){
+  const term=query.toLowerCase().trim();
+  visible=db.sites.filter(s=>{
+    const show=!filter||filter===stateOf(s)||(filter==="online"&&s.state==="online"&&!s.excluded)||
+      (filter==="available"&&(s.landing||s.code<300||[401,403].includes(s.code))&&s.state==="online"&&!s.excluded)||
+      (filter==="unnamed"&&!s.label)||(filter==="named"&&s.label)||(filter==="new"&&s.first*1000>Date.now()-86400000)||(filter==="star"&&s.favorite)||
+      (filter==="unavailable"&&["offline","missing"].includes(stateOf(s)));
+    return show&&(!net||s.ip.startsWith(net+"."))&&[s.ip,s.port,s.url,s.landing,s.label,s.notes,s.title,s.category,s.code,s.landing_code,s.landing_mime].join(" ").toLowerCase().includes(term);
+  });
+  visible.sort((a,b)=>sort==="label"?(a.label||"\uffff").localeCompare(b.label||"\uffff",undefined,{numeric:true}):sort==="name"?nameOf(a).localeCompare(nameOf(b),undefined,{numeric:true}):sort==="ip"?sortIp(a.ip)-sortIp(b.ip)||a.port-b.port:sort==="port"?a.port-b.port:b[sort]-a[sort]);
+  $("#count").textContent=`${num(visible.length)} ${visible.length===1?"endpoint":"endpoints"}`;
+  $("#results").innerHTML=!visible.length?empty(db.sites.length?"No matching websites":"Your directory is empty",db.sites.length?"Try a different filter or search.":"Run a scan or import a CSV from Settings."):
+    layout==="tiles"?`<div class="cards">${visible.map(s=>card(s)).join("")}</div>`:
+    `<div class="tablebox"><table><thead><tr><th>Website</th><th>Custom name</th><th>Address</th><th>State</th><th>HTTP</th><th>Last seen</th><th></th></tr></thead><tbody>${visible.map(s=>`<tr>
+    <td><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}<small>${esc(s.category||(isRedirect(s)&&!s.landing?"Destination unverified":s.landing_mime||s.mime)||s.url.split(":")[0].toUpperCase())}</small></div></div></td>
+    <td class="customName"><a href="#site/${s.id}" title="Edit custom name" aria-label="Edit custom name for ${esc(nameOf(s))}">${s.label?esc(s.label):'<span>—</span>'}</a></td>
+    <td class="mono destination" title="${esc(addressOf(s))}">${endpoint(s,addressOf(s))}</td><td>${badge(s)}</td><td><code>${statusOf(s)}</code></td>
+    <td title="${esc(date(s.last))}">${age(s.last)}</td><td>${controls(s)}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+function timeline(items){
+  return items.length?`<div class="panel timeline">${items.map(e=>`<div class="event"><div><b>${esc(e.kind)}</b> ${e.site?`<a href="#site/${e.site}">${esc(e.ip?e.ip+":"+e.port:"Details")}</a>`:""}<p>${esc(e.message)}</p></div><small>${date(e.ts)}</small></div>`).join("")}</div>`:empty("No changes yet");
+}
+function preview(s,doc){
+  return (doc&&db.settings.previews?`<div class="snapshot"><iframe sandbox="" tabindex="-1" title="Static page preview" srcdoc="${esc(`<!doctype html><meta charset="utf-8"><style>body{font:18px Arial;color:#1f3651;background:white;padding:26px;overflow:hidden;overflow-wrap:anywhere}a{color:#206fce}button,.field{display:block;margin:10px;padding:12px;border:1px solid #b1c3d5;border-radius:5px}header,nav{padding:16px;background:#e3f3ff}table{border-collapse:collapse}td,th{padding:6px;border:1px solid #dee7ef}</style>`+doc)}"></iframe></div>`:
+  `<div class="fallback">${logo(s)}<strong>${esc(nameOf(s))}</strong><small>${statusOf(s)===401?"Sign-in required":"No static page preview"}</small></div>`);
+}
+async function showPreview(link){
+  const s=find(link.dataset.site);
+  if(!s||!db.settings.previews)return;
+  const key=++previewKey;
+  let doc="";
+  if(s.has_preview){
+    try{doc=(await api("sites/"+s.id)).preview}catch{return}
+  }
+  if(key!==previewKey||!link.isConnected)return;
+  const tip=$("#tip");
+  tip.innerHTML=`<div class="section"><strong>${esc(nameOf(s))}</strong>${badge(s)}</div>${s.label?`<small class="named">${esc(s.label)}</small>`:""}${preview(s,doc)}
+   <div class="mono">${esc(addressOf(s))} · HTTP ${statusOf(s)}${s.latency!=null?` · ${s.latency} ms`:""}</div>
+   <small>Last seen ${esc(date(s.last))}</small>`;
+  tip.hidden=false;
+  const b=link.getBoundingClientRect();
+  tip.style.left=Math.max(8,Math.min(b.left,innerWidth-tip.offsetWidth-12))+"px";
+  tip.style.top=Math.max(8,b.bottom+tip.offsetHeight+10<innerHeight?b.bottom+8:b.top-tip.offsetHeight-8)+"px";
+}
+let previewKey=0;
+function hidePreview(){clearTimeout(tipTimer);previewKey++;$("#tip").hidden=true}
+for(const name of ["pointerover","focusin"])document.addEventListener(name,e=>{
+  const a=e.target.closest?.("a[data-site]");
+  if(!a||a.contains(e.relatedTarget)||e.pointerType==="touch")return;
+  hidePreview();tipTimer=setTimeout(()=>showPreview(a),400);
+});
+for(const name of ["pointerout","focusout"])document.addEventListener(name,e=>{
+  const a=e.target.closest?.("a[data-site]");
+  if(a&&!a.contains(e.relatedTarget))hidePreview();
+});
+window.addEventListener("scroll",hidePreview,true);
+function textField(k,label,value,opts=""){
+  return `<label>${esc(label)}<input name="${k}" value="${esc(value)}" ${opts}></label>`;
+}
+function area(k,label,value,lines=3){
+  return `<label>${esc(label)}<textarea rows="${lines}" name="${k}">${esc(value)}</textarea></label>`;
+}
+function toggle(k,label,desc){
+  return `<label class="toggle"><span>${label}<small>${desc}</small></span><input type="checkbox" name="${k}" ${db.settings[k]?"checked":""}></label>`;
+}
+async function details(s){
+  if(!s)return empty("Unknown website");
+  const detail=await api("sites/"+s.id);
+  return `<a class="back" href="#${previous||"history"}">${icon("back")} Directory</a>
+    <div class="heading"><div><h1>${esc(nameOf(s))}</h1>${s.label?`<p class="named">${esc(s.label)}</p>`:""}${endpoint(s,s.landing||s.url)}</div>${controls(s)}</div>
+    <div class="split"><section class="panel"><div class="section">${badge(s)}${btn("recheck","Check now","scan","",s.id)}</div>
+      ${db.settings.previews?preview(s,detail.preview):""}
+      <dl>${[["First seen",date(s.first)],["Last seen",date(s.last)],["Last checked",date(s.checked)],
+      ["Last HTTP status",statusOf(s)+" · "+(s.landing_mime||s.mime||"No type")],...(s.landing?[["Original address",s.url],["Original response","HTTP "+s.code]]:[]),["Response time",s.latency==null?"Unknown":s.latency+" ms"],
+      ["Successful checks",`${s.successes} of ${s.checks}`],["Scheduled",s.monitored&&db.settings.scheduled&&db.ready?"Yes":"No"]].map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+      ${s.landing?endpoint(s,"Open original address",s.url):isRedirect(s)?"<p>The destination could not be verified. The link opens the original address. Check allowed ports, exclusions and the redirect on the device.</p>":""}
+      <div class="strip">${detail.recent.slice().reverse().map(x=>`<i class="${x.state}" title="${date(x.started)} · ${x.code||"No response"}"></i>`).join("")}</div>
+    </section><form class="panel" id="edit" data-key="${s.id}"><h2>Personalize</h2>
+      ${textField("label","Custom name",s.label,'maxlength="90"')}${textField("category","Category",s.category,'maxlength="40"')}
+      ${area("notes","Notes",s.notes,5)}<button class="primary">Save details</button></form></div>
+    <section><h2>Site history</h2>${timeline(detail.events)}</section>`;
+}
+function updatePanel(u){
+  const msg = u.restarting?"Restarting FrostScope…":u.message||(u.available?(u.compatible?"A signed update is available.":"This release needs a new Docker image. Import it in Portainer and keep your existing data volume."):u.latest?"You’re up to date.":"Check GitHub for a new stable release.");
+  return `<div class="section"><h2>Updates</h2><a href="${esc(u.notes)}" target="_blank" rel="noopener noreferrer">Release notes ${icon("open",14)}</a></div>
+  <div class="releaseInfo">${[["Installed","v"+u.current],["Latest",u.latest?"v"+u.latest:"—"],["Docker image","v"+u.base]].map(([t,v])=>`<div><small>${t}</small><strong>${esc(v)}</strong></div>`).join("")}</div>
+  <p role="status">${esc(msg)}</p>
+  ${u.failure?`<p class="alert">Version ${esc(u.failure)} failed its startup check. FrostScope recovered automatically. Automatic updates are paused.</p>`:""}
+  <small>Last checked ${esc(date(u.checked))}</small>
+  <div class="row wrap">
+  ${btn("update-check","Check for updates","sync")}
+  ${u.enabled&&u.available&&u.compatible?btn("update-install","Update now","download","primary"):""}
+  ${u.enabled&&u.previous?btn("update-rollback","Roll back to v"+u.previous,"history"):""}</div>
+  ${u.enabled?`<label class="toggle"><span>Automatic updates<small>Check daily and install signed, compatible releases when idle. This preference saves immediately. Updates require signing in again.</small></span><input type="checkbox" id="autoUpdate" ${u.automatic?"checked":""} ${u.failure?"disabled":""}></label>`:"<small>Install and rollback are available when using the Docker launcher.</small>"}`;
+}
+
+async function changeUpdate(action,value){
+  if(!db||asking)return;
+  const panel=$("#updates");
+  asking=true;
+  try{
+    if(panel){
+      for(const el of panel.querySelectorAll("button,input"))el.disabled=true;
+      panel.querySelector('[role="status"]').textContent=action==="check"?"Checking GitHub…":"Applying change…";
+    }
+    const u=await api("updates",{action,value});
+    if(!db)return;
+    db.updates=u;
+    if(u.restarting){
+      showDialog("Restarting FrostScope",`<p>Switching to v${esc(value)}. Sign in again when the dashboard returns. If startup fails, FrostScope will restore the last working version.</p>`);
+      for(let i=0;i<45;i++){
+        await new Promise(done=>setTimeout(done,1400));
+        try{
+          const state=await api("session");
+          if(!state.ok||state.version===value){location.reload();return}
+        }catch{}
+      }
+      throw new Error("Still waiting for the dashboard. Reload the page to check its status.");
+    }
+    notice(action==="automatic"?"Automatic updates turned "+(u.automatic?"on":"off"):u.available?"New release available":"You’re up to date");
+  }finally{
+    if(db&&panel)panel.innerHTML=updatePanel(db.updates);
+    asking=false;
+  }
+}
+document.addEventListener("change",e=>{
+  if(e.target.id==="autoUpdate")changeUpdate("automatic",e.target.checked).catch(problem);
+});
+let serviceState="all",serviceType="all";
+function serviceOptions(c){
+  const field=(k,n)=>textField(k,n,c[k],'type="number" min="0" max="65535" required');
+  return `<section class="panel"><h2>Services</h2>
+    ${toggle("services","Check known devices","Add Services to the sidebar and check these ports after each full scan.")}
+    <details ${c.services?"open":""} id="serviceOptions"><summary>Ports and additional devices</summary>
+    <p>Use 0 to disable one service. TCP checks only test whether the port opens. SNMPv3 uses credential-free discovery. Silence is unknown.</p>
+    <div class="pair">${field("ssh","SSH · TCP")}${field("telnet","Telnet · TCP")}</div>
+    <div class="pair">${field("rdp","RDP · TCP")}${field("snmp","SNMPv3 · UDP")}</div>
+    ${area("service_devices","Additional known device IPs",c.service_devices,2)}
+    <small>Devices in the web directory are included. Add individual IPs from your scope, separated by commas. Network exclusions apply.</small></details></section>`;
+}
+async function servicesView(){
+  const data=await api("services"),all=data.items;
+  const active=s=>s.monitored&&["open","responded"].includes(s.state);
+  const counts={all:all.length,reachable:all.filter(active).length,seen:all.filter(s=>s.last).length,unknown:all.filter(s=>s.state==="unknown").length};
+  const rows=all.filter(s=>(serviceType==="all"||s.kind===serviceType)&&(serviceState==="all"||serviceState==="seen"&&s.last||serviceState==="reachable"&&active(s)||serviceState===s.state));
+  const select=(id,label,map,v)=>`<select id="${id}" aria-label="${label}">${Object.entries(map).map(([k,n])=>opt(k,n,v)).join("")}</select>`;
+  return heading("Services",`${num(data.devices)} known devices in scope · ${num(counts.reachable)} responding services`,db.active?`<span class="pill">Scan in progress</span>`:btn("service-scan","Check services","sync","primary"))+
+  `<section class="panel"><h2>Availability</h2><p>SSH, Telnet and RDP show TCP port availability only. SNMPv3 uses a discovery request without credentials. An unanswered request is unknown. Check the last seen time before relying on an older result.</p>
+    <div class="row wrap">${select("serviceType","Service",{"all":"All services",ssh:"SSH",rdp:"RDP",telnet:"Telnet",snmp:"SNMPv3"},serviceType)}
+    ${select("serviceState","Availability",{"all":`All results (${counts.all})`,reachable:`Responding (${counts.reachable})`,seen:`All-time seen (${counts.seen})`,unknown:`Unknown (${counts.unknown})`,closed:"Closed"},serviceState)}
+    ${btn("settings","Settings","settings")} ${btn("export-services","Export all","download")}</div></section>
+    <section><div class="section"><h2>Results <small>${rows.length}</small></h2></div>
+    ${rows.length?`<div class="tablebox"><table><thead><tr><th>Device</th><th>Service</th><th>Port</th><th>Last result</th><th>First seen</th><th>Last seen</th><th>Checked</th></tr></thead><tbody>
+    ${rows.map(s=>`<tr><td class="mono">${esc(s.ip)}</td><td><b>${esc(s.protocol)}</b></td><td class="mono">${s.port}/${s.transport}</td><td><span class="pill capitalize ${active(s)?"online":s.state==="unknown"?"missing":""}"><i></i>${esc(s.state)}</span>${s.monitored?"":`<small>${s.excluded?"Excluded":"Unmonitored"}</small>`}</td><td>${esc(date(s.first))}</td><td title="${esc(date(s.last))}">${esc(age(s.last))}</td><td title="${esc(date(s.checked))}">${esc(age(s.checked))}</td></tr>`).join("")}</tbody></table></div>`:empty(all.length?"No matching checks":"No service results yet",all.length?"Change the filters to see other checks.":"Run Check services or add a known device in Settings.")}</section>`;
+}
+document.addEventListener("change",e=>{
+  if(e.target.name==="services")$("#serviceOptions").open=e.target.checked;
+  if(e.target.id==="serviceState"||e.target.id==="serviceType"){
+    serviceState=$("#serviceState").value;serviceType=$("#serviceType").value;render(true).catch(problem);
+  }
+});
+function settingsView(){
+  const c=db.settings;
+  return heading("Settings","Configure local discovery, appearance and integrations.")+
+  `<form id="settings"><div class="split"><div>
+  <section class="panel"><h2>Network scope</h2>
+  ${area("ranges","Private IP addresses, ranges or CIDRs",c.ranges,2)}
+  ${area("ports","Web ports and port ranges",c.ports,6)}
+  ${area("exclude","Exclude IPs, ranges or IP:port pairs",c.exclude)}
+  <p>Separate items with commas or line breaks. The saved scope covers ${num(db.addresses)} addresses and ${db.portCount} ports. Only scan networks you manage.</p></section>
+  <section class="panel"><h2>Schedule</h2>${toggle("scheduled","Automatic scans","Runs after saving. Missed intervals never create overlapping jobs.")}
+  <div class="pair">${textField("interval","Interval (minutes)",c.interval,'type="number" min="1" max="43200" required')}${textField("misses","Misses before offline",c.misses,'type="number" min="1" max="10" required')}</div>
+  <div class="pair">${textField("timeout","Connect timeout (ms)",c.timeout,'type="number" min="250" max="5000" required')}${textField("workers","Concurrent checks",c.workers,'type="number" min="1" max="48" required')}</div>
+  </section>${serviceOptions(c)}</div><div>
+  <section class="panel"><h2>Workspace</h2>${toggle("homepage","Personal homepage","Show favorites, an overview and draggable tiles when you sign in.")}${toggle("previews","Hover previews","Cache a text and layout preview of public pages. Turning this off clears previews.")}</section>
+  <section class="panel"><h2>Plugins</h2>${toggle("pihole","Pi-hole Sync","Compare and merge local DNS entries on Pi-hole v6 servers. Sync runs only on request.")}</section>
+  <section class="panel" id="updates">${updatePanel(db.updates)}</section>
+  <section class="panel"><h2>Data</h2><p>Import your original scan or a FrostScope CSV as historical entries. Existing checks are preserved.</p>
+  <label>Choose a report<input id="upload" type="file" accept=".csv"></label>
+  <div class="row wrap">${btn("import","Import CSV","plus")}<a class="button" href="/api/backup" download>${icon("download")}Backup database</a></div>
+  </section></div></div>
+  <div class="savebar"><span>${db.ready?"Changes apply after saving.":"Saving completes initial setup."}</span><button class="primary">${icon("check")}Save settings</button></div></form>`;
+}
+
+function targeted(){
+  return heading("Targeted scan","Check a specific part of your configured network once.")+
+  `<div class="split"><form id="targeted" class="panel"><h2>Choose a target</h2>
+  ${textField("ranges","IP address or range","",'placeholder="192.168.50.1 or 192.168.50.1-192.168.50.20" required')}
+  ${textField("ports","Port or port range","",'placeholder="443, 8000-8010" required')}
+  <p>One-off ports do not change your schedule. Exclusions always apply.</p>
+  <button class="primary" ${db.active?"disabled":""}>${icon("scan")}Run targeted scan</button></form>
+  <div class="panel"><h2>Configured networks</h2><pre>${esc(db.settings.ranges)}</pre><h3>Scheduled ports</h3><pre>${esc(db.settings.ports)}</pre>
+  <a href="#settings">Edit scope ${icon("arrow")}</a></div></div>`;
+}
+function runs(){
+  return heading("Scan history","Completed, interrupted and scheduled checks.")+
+  (db.runs.length?`<div class="tablebox"><table><thead><tr><th>Scan</th><th>Status</th><th>Checked</th><th>Websites</th><th>New</th><th>Duration</th><th></th></tr></thead><tbody>
+  ${db.runs.map(r=>`<tr><td><b class="capitalize">${esc(r.mode)}</b> #${r.id}<small>${date(r.started)}</small></td><td>${esc(r.state)}</td><td>${num(r.done)} / ${num(r.total)}</td><td>${num(r.hits)}</td><td>${r.added}</td><td>${Math.round((r.ended||Date.now()/1000)-r.started)}s</td><td>${btn("run","Results","detail","",r.id)}</td></tr>`).join("")}</tbody></table></div>`:empty("No scans yet","Run a scan or review the schedule in Settings."));
+}
+function downloads(id){
+  return `<a href="/api/pihole/${id}.csv" download>CSV</a> · <a href="/api/pihole/${id}.json" download>JSON</a>`;
+}
+async function dns(){
+  const info=await api("pihole");
+  const nodes=info.nodes||[];
+  return heading("Pi-hole Sync","Merge missing A, AAAA and CNAME records across participating Pi-holes.",
+    info.busy?`<span class="pill">Checking servers…</span>`:`<div class="row wrap">${btn("refresh","Fetch & compare","download")}${btn("sync","Sync now","sync","primary")}</div>`)+`
+   <section class="panel"><h2>How sync works</h2>
+   <p>Sync now reads each online server, takes a backup and adds missing entries in both directions. Offline copies stay out of the merge. Conflicting names are skipped. Deletions do not propagate.</p>
+   <details ${nodes.length?"":"open"}><summary>Connect Pi-hole v6 servers in Portainer</summary>
+   <p>Set these stack variables for each server, using numbers 1–16. Redeploy the stack after changes. Use a Pi-hole application password with configuration write access for sync. A private HTTPS certificate can be pinned using its verified SHA-256 fingerprint.</p>
+   <pre>PIHOLE_1_NAME=Office\nPIHOLE_1_URL=https://192.168.50.2\nPIHOLE_1_PASSWORD=…\nPIHOLE_1_FINGERPRINT=…</pre></details>
+   ${info.error?`<p class="error">${esc(info.error)}</p>`:""}</section>
+   <div class="section"><h2>Servers</h2><small>Last comparison · ${date(info.time)}</small></div>
+   <div class="cards">${nodes.map(n=>{
+     const r=info.results?.[n.address];
+     const adds=r?.additions?[...r.additions.hosts,...r.additions.cnameRecords]:[];
+     return `<section class="card"><h3>${esc(n.node)}</h3><small>${esc(n.address)}</small>
+     <p class="${r?.error?"error":""}">${esc(r?.error||(!r?"Not checked":`${r.count} records · ${r.added??adds.length} ${r.added?"added":"missing"}`))}</p>
+     ${adds.length?`<details><summary>${r.added?"Added":"Proposed"} entries</summary><pre>${esc(adds.join("\n"))}</pre></details>`:""}
+     ${n.last?`<small>Saved ${date(n.last.ts)}</small><div>${downloads(n.last.id)}</div>`:""}</section>`;
+   }).join("")}</div>
+   <section class="panel"><h2>Conflicts (${info.conflicts?.length||0})</h2>
+   ${(info.conflicts||[]).map(c=>`<details open><summary>${esc(c.name)}</summary>${c.values.map(s=>`<p>${esc(s.address)} · ${esc(s.value)}</p>`).join("")}</details>`).join("")||"<p>No unresolved conflicts reported.</p>"}
+   <small>Resolve conflicting names in Pi-hole, then compare again.</small></section>
+   <section class="panel"><h2>Saved DNS downloads</h2><p>Fetch & compare takes a fresh copy without changing DNS. Offline servers retain the last successful snapshot.</p>
+   ${info.backups.map(b=>`<div class="event"><div><b>${esc(b.node)}</b> · ${esc(b.reason)}<small>${date(b.ts)} · ${esc(b.address)}</small></div><div>${downloads(b.id)}</div></div>`).join("")}</section>`;
+}
+async function refresh(){
+  db=await api("state");
+  $("#access").hidden=true;$("#app").hidden=false;
+}
+async function render(keep=false){
+  if(!db)return;
+  const token=++renderId;
+  hidePreview();
+  document.body.classList.remove("menuOpen");
+  let [to,id]=location.hash.slice(1).split("/");
+  if(!["home","sites","history","settings","activity","runs","site","scan","dns","services"].includes(to)||
+    (to==="services"&&!db.settings.services)||(to==="dns"&&!db.settings.pihole)||(to==="home"&&!db.settings.homepage)){
+    to=db.settings.homepage?"home":"sites";
+  }
+  if(page!==to){
+    if(["sites","history","home"].includes(page))previous=page;
+    page=to;
+    if(!keep){query=net="";filter=page==="sites"?"online":""}
+    window.scrollTo(0,0);
+  }
+  sidebar();
+  const content=page==="settings"?settingsView():page==="activity"?heading("Activity","Latest discoveries and status changes.")+timeline(db.events):
+    page==="runs"?runs():page==="site"?await details(find(id)):page==="scan"?targeted():page==="services"?await servicesView():page==="dns"?await dns():directoryView(page==="home");
+  if(token!==renderId)return;
+  $("#page").innerHTML=content;
+  if($("#results"))results();
+}
+async function reload(){await refresh();await render(true)}
+function go(where){
+  if(location.hash==="#"+where)return render();
+  location.hash=where;
+}
+async function start(target){
+  const r=await api("scan",target?{mode:"targeted",...target}:{mode:"full"});
+  notice(`Scan #${r.id} started`);
+  await refresh();
+  if(target)await go("runs");
+  else if(["settings","scan","site"].includes(page))await go("runs");
+  else await render(true);
+}
+async function action(b){
+  const op=b.dataset.do,id=b.dataset.id,s=find(id);
+  switch(op){
+    case "logout": await api("logout",{});lock();break;
+    case "menu":document.body.classList.toggle("menuOpen");break;
+    case "close":$("#modal").close();break;
+    case "settings":await go("settings");break;
+    case "update-check":await changeUpdate("check");break;
+    case "update-install":case "update-rollback":{
+      const back=op==="update-rollback",target=back?db.updates.previous:db.updates.latest;
+      if(confirm((back?"Roll back to":"Install")+" v"+target+" and restart FrostScope? Sign in again after restart. Unsaved changes will be lost."+(back?" Automatic updates will turn off.":"")))await changeUpdate(back?"rollback":"install",target);
+      break;
+    }
+    case "service-scan":await api("scan",{mode:"services"});await reload();notice("Checking known devices");break;
+    case "export-services":showDialog("Export all service results",'<div class="row wrap"><a class="button" href="/api/services/export.csv" download>Download CSV</a><a class="button" href="/api/services/export.html" download>Download HTML</a></div>');break;
+    case "target":await go("scan");break;
+    case "table":case "tiles":layout=op;await render(true);break;
+    case "detail":await go("site/"+id);break;
+    case "metric":
+      query=net="";filter=id;history.pushState(null,"","#history");await render(true);break;
+    case "favorite": await api("sites/"+id,{favorite:!s.favorite});await reload();break;
+    case "exclude":
+      if(!s.excluded&&!confirm(`Stop checking ${s.ip}:${s.port}? Its history will be preserved.`))return;
+      await api("sites/"+id,{excluded:!s.excluded});await reload();notice(s.excluded?"Exclusion removed":"Excluded from future checks");break;
+    case "start":await start();break;
+    case "recheck":await start({ranges:s.ip,ports:String(s.port)});break;
+    case "stop":await api("stop",{});notice("Stopping after in-flight checks");break;
+    case "export":
+      showDialog("Export websites",`<p>Export ${visible.length} visible endpoints or the complete directory, including offline sites.</p>
+      <form id="export"><label>Rows<select name="scope"><option value="view">Current view (${visible.length})</option><option value="all">All-time seen (${db.sites.length})</option></select></label>
+      <label>File format<select name="format"><option value="csv">CSV spreadsheet</option><option value="html">Standalone HTML</option></select></label><button class="primary">Download</button></form>`);break;
+    case "import":{
+      const f=$("#upload").files[0];if(!f)throw new Error("Choose a CSV report to import.");
+      const data=new FormData();data.append("csv",f);
+      const r=await api("import",data);await refresh();notice(`${r.added} new historical entries. Save settings to enable the schedule.`);break;
+    }
+    case "run":{
+      const r=db.runs.find(x=>x.id===+id);
+      const list=await api("runs/"+id);
+      const checks=db.settings.services?await api("runs/"+id+"/services"):[];
+      showDialog(`Scan #${r.id}`,`<p>${date(r.started)} · ${r.state}</p><pre>${esc(r.ranges)}\n${esc(r.ports)}</pre>
+        <p>${r.hits} web responses · ${r.added} new websites · ${checks.length} service checks</p>${checks.map(x=>`<div class="event"><b>${esc(x.ip)}:${x.port} · ${esc(x.kind.toUpperCase())}</b>${esc(x.state)}</div>`).join("")}${list.map(v=>`<div class="event"><a href="#site/${v.site}" data-do="close">${esc(addressOf(v))}</a>${v.code||esc(v.state)}</div>`).join("")}`);
+      break;
+    }
+    case "sync":case "refresh":await api("pihole",{action:op});await reload();break;
+  }
+}
+
+function problem(err){
+  if($("#modal").open)$("#modalError").textContent=err.message;
+  else notice(err.message,true);
+}
+document.addEventListener("click",async e=>{
+  if(e.target.id==="shade"||e.target.closest("#sidebar a"))document.body.classList.remove("menuOpen");
+  const b=e.target.closest("[data-do]");
+  if(!b||b.disabled)return;
+  hidePreview();b.disabled=true;
+  try{await action(b)}catch(err){problem(err)}finally{b.disabled=false}
+});
+document.addEventListener("input",e=>{
+  let el=e.target;
+  if(el.id==="query")query=el.value;
+  else if(el.id==="net")net=el.value;
+  else if(el.id==="status")filter=el.value;
+  else if(el.id==="sort")sort=el.value;
+  else return;
+  results();
+});
+document.addEventListener("submit",async e=>{
+  e.preventDefault();
+  const f=e.target,data=Object.fromEntries(new FormData(f));
+  if(asking)return;
+  asking=true;
+  try{
+    if(f.id==="login"){
+      await api("login",data);f.reset();$("#loginError").textContent="";await reload();
+    }else if(f.id==="settings"){
+      const changes={};
+      for(const key of Object.keys(db.settings)){
+        const el=f.elements[key];
+        if(el)changes[key]=el.type==="checkbox"?el.checked:el.type==="number"?+el.value:el.value;
+      }
+      const fresh=!db.ready;
+      await api("settings",changes);await reload();
+      if(fresh)await go(db.settings.homepage?"home":"sites");
+      notice("Settings saved");
+    }else if(f.id==="targeted")await start(data);
+    else if(f.id==="edit"){await api("sites/"+f.dataset.key,data);await reload();notice("Site details saved")}
+    else if(f.id==="export"){
+      const ids=(data.scope==="all"?db.sites:visible).map(s=>s.id);
+      const blob=await api("export",{ids,format:data.format},true);
+      const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download="frostscope."+data.format;link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),3000);$("#modal").close();
+    }
+  }catch(err){if(f.id==="login")$("#loginError").textContent=err.message;else problem(err)}
+  finally{asking=false}
+});
+let dragged=null;
+document.addEventListener("dragstart",e=>{
+  const tile=e.target.closest("#favorites .card");
+  if(tile){dragged=tile;e.dataTransfer.setData("text/plain",tile.dataset.key)}
+});
+document.addEventListener("dragover",e=>{if(dragged)e.preventDefault()});
+document.addEventListener("drop",async e=>{
+  const dest=e.target.closest("#favorites .card");
+  if(!dest||!dragged)return;
+  e.preventDefault();
+  const ids=[...document.querySelectorAll("#favorites .card")].map(c=>+c.dataset.key);
+  const idx=ids.indexOf(+dest.dataset.key);
+  ids.splice(ids.indexOf(+dragged.dataset.key),1);ids.splice(idx,0,+dragged.dataset.key);
+  dragged=null;
+  try{await api("order",{ids});await reload()}catch(err){problem(err)}
+});
+document.addEventListener("dragend",()=>dragged=null);
+window.addEventListener("hashchange",()=>render().catch(problem));
+let polling=false,lastPoll=0;
+setInterval(async()=>{
+  if(!db||asking||polling||document.hidden||$("#modal").open||dragged)return;
+  if(Date.now()-lastPoll<(db.active||db.pluginBusy?2600:15000))return;
+  lastPoll=Date.now();polling=true;
+  try{
+    const old=db;await refresh();
+    sidebar();
+    if((old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id)&&["home","sites","history","activity","runs","services"].includes(page)&&
+       !document.activeElement.closest?.(".toolbar")&&$("#tip").hidden)await render(true);
+    if(page==="dns"&&(old.pluginBusy||db.pluginBusy))await render(true);
+  }catch(err){problem(err)}finally{polling=false}
+},1000);
+(async()=>{
+  try{
+    if((await api("session")).ok)await reload();
+    else lock();
+  }catch(err){lock();$("#loginError").textContent=err.message}
+})();
