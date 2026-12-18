@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS sites(
 CREATE TABLE IF NOT EXISTS events(
  id INTEGER PRIMARY KEY, site INTEGER, ts INTEGER, kind TEXT, message TEXT);
 CREATE INDEX IF NOT EXISTS site_events ON events(site,id);
+CREATE TABLE IF NOT EXISTS log_entries(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
+ source TEXT NOT NULL, level TEXT NOT NULL, run INTEGER, message TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runs(
  id INTEGER PRIMARY KEY, mode TEXT, started INTEGER, ended INTEGER, state TEXT,
  ranges TEXT, ports TEXT, total INTEGER, done INTEGER DEFAULT 0, hits INTEGER DEFAULT 0,
@@ -89,6 +92,7 @@ def settings(db):
 def clear_inventory(db):
     """Caller holds a write transaction and has excluded concurrent scans and syncs."""
     db.execute("PRAGMA secure_delete=ON")
+    db.execute("DELETE FROM log_entries WHERE source='scanner'")
     for table in (
         "observations",
         "service_observations",
@@ -124,6 +128,63 @@ def event(db, site, kind, message, ts=None):
     )
 
 
+LOG_LIMIT = 5000
+
+
+def _log(db, source, level, run, message):
+    # Only call with controlled messages and counts. Never capture arbitrary
+    # Python logs, HTTP bodies, exception text, DNS records or setup codes.
+    entry = db.execute(
+        "INSERT INTO log_entries(ts,source,level,run,message) VALUES(?,?,?,?,?)",
+        (now(), source, level, run, message[:400]),
+    ).lastrowid
+    if entry > LOG_LIMIT:
+        db.execute("DELETE FROM log_entries WHERE id<=?", (entry - LOG_LIMIT,))
+
+
+def app_log(db, message, level="info"):
+    _log(db, "application", level, None, message)
+
+
+def scan_log(db, run, message, level="info"):
+    _log(db, "scanner", level, run, message)
+
+
+def log_rows(db, args, export=False):
+    source = args.get("source", "combined")
+    level = args.get("level", "all")
+    query = args.get("q", "").strip()
+    before = args.get("before", "")
+    if source not in ("combined", "application", "scanner") or level not in (
+        "all",
+        "info",
+        "warning",
+        "error",
+    ):
+        raise ValueError("Choose a log source and level.")
+    if len(query) > 120 or (before and not re.fullmatch(r"[1-9][0-9]{0,17}", before)):
+        raise ValueError("Invalid log search or page.")
+    filters, params = [], []
+    if source != "combined":
+        filters.append("source=?")
+        params.append(source)
+    if level != "all":
+        filters.append("level=?")
+        params.append(level)
+    if query:
+        filters.append("instr(lower(message || ' ' || coalesce('Scan #' || run, '')),lower(?))>0")
+        params.append(query)
+    if before and not export:
+        filters.append("id<?")
+        params.append(int(before))
+    where = " WHERE " + " AND ".join(filters) if filters else ""
+    return rows(
+        db,
+        "SELECT * FROM log_entries" + where + " ORDER BY id DESC LIMIT ?",
+        (*params, LOG_LIMIT if export else 101),
+    )
+
+
 class Store:
     def __init__(self, directory):
         self.path = Path(directory) / "frostscope.sqlite3"
@@ -148,6 +209,8 @@ class Store:
                     FROM all_service_observations WHERE run=runs.id
                 ) WHERE service_checks IS NULL"""
             )
+            for r in db.execute("SELECT id FROM runs WHERE state='running'"):
+                scan_log(db, r["id"], "Scan interrupted by an application restart.", "warning")
             db.execute("UPDATE runs SET state='interrupted',ended=? WHERE state='running'", (now(),))
 
     @contextmanager

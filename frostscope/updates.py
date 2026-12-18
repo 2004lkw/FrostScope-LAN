@@ -1,17 +1,21 @@
 """Authenticated, opt-in application updates from a single public release feed."""
 
+import errno
 import json
 import os
+import socket
+import ssl
 import threading
 import time
 from http.client import HTTPException
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from launcher import ASSET, LIMIT, Releases, atomic, verify, version
 
 from . import VERSION
-from .store import event, get, now, put
+from .store import app_log, event, get, now, put
 
 REPO = "2004lkw/FrostScope-LAN"
 HOME = "https://github.com/" + REPO + "/releases"
@@ -19,6 +23,8 @@ API = "https://api.github.com/repos/" + REPO + "/releases/latest"
 
 
 class GitHubOnly(HTTPRedirectHandler):
+    redirected_to = None
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         dest = urlsplit(newurl)
         if dest.scheme != "https" or dest.netloc not in {
@@ -27,10 +33,43 @@ class GitHubOnly(HTTPRedirectHandler):
             "objects.githubusercontent.com",
         }:
             raise ValueError("Unexpected download location.")
+        self.redirected_to = dest.hostname
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class ReleaseError(ValueError):
+    """A user-facing diagnosis without raw URLs, headers or exception text."""
+
+
+def network_error(host, exc):
+    if isinstance(exc, HTTPError):
+        if exc.code == 429 or (
+            exc.code == 403 and (exc.headers or {}).get("X-RateLimit-Remaining") == "0"
+        ):
+            return f"GitHub rate limit reached on {host} (HTTP {exc.code}). Try again later."
+        if exc.code == 404:
+            return f"Release or download not found on {host} (HTTP 404). Check the release on GitHub."
+        return f"{host} returned HTTP {exc.code}. Check access to GitHub from the container."
+    cause = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(cause, socket.gaierror):
+        return f"DNS lookup failed for {host}. Check the container’s DNS servers and their availability."
+    if isinstance(cause, ssl.SSLCertVerificationError):
+        return (
+            f"Certificate verification failed for {host}. Check the host clock and trusted certificates."
+        )
+    if isinstance(cause, ssl.SSLError):
+        return f"TLS negotiation failed with {host}. Check HTTPS access from the container."
+    if isinstance(cause, TimeoutError):
+        return f"HTTPS request to {host} timed out. Check outbound access on TCP port 443."
+    if isinstance(cause, ConnectionRefusedError):
+        return f"Connection to {host} was refused. Check outbound access on TCP port 443."
+    if getattr(cause, "errno", None) in (errno.ENETUNREACH, errno.EHOSTUNREACH):
+        return f"No route to {host}. Check the container’s network and gateway."
+    return f"HTTPS request to {host} failed. Check the container’s connection to GitHub."
+
+
 def download(url, limit):
+    redirects = GitHubOnly()
     req = Request(
         url,
         headers={
@@ -39,15 +78,16 @@ def download(url, limit):
         },
     )
     try:
-        with build_opener(GitHubOnly()).open(req, timeout=10) as response:
+        with build_opener(redirects).open(req, timeout=10) as response:
             data = response.read(limit + 1)
             if len(data) > limit:
                 raise ValueError("Release exceeded size limit.")
             return data
     except (HTTPException, OSError) as exc:
-        raise ValueError(
-            "Could not reach the GitHub release. Check connectivity or try again later."
-        ) from exc
+        message = network_error(redirects.redirected_to or urlsplit(url).hostname, exc)
+        if isinstance(exc, HTTPError):
+            exc.close()
+        raise ReleaseError(message) from exc
 
 
 def latest():
@@ -60,7 +100,7 @@ def latest():
         return name[1:], any(
             item["name"] == ASSET and item["state"] == "uploaded" for item in data["assets"]
         )
-    except (KeyError, AttributeError, TypeError, json.JSONDecodeError) as exc:
+    except (KeyError, AttributeError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise ValueError("Unexpected release metadata.") from exc
 
 
@@ -83,6 +123,7 @@ class Updates:
             enabled=self.enabled,
             automatic=bool(get(db, "auto_update", False) and not failed),
             checked=info.get("checked"),
+            retry_after=info.get("retry_after"),
             latest=tag,
             compatible=info.get("compatible", False),
             available=bool(tag and version(tag) > version(VERSION)),
@@ -94,9 +135,25 @@ class Updates:
         )
 
     def check(self):
-        tag, compatible = latest()
+        try:
+            tag, compatible = latest()
+        except ValueError as exc:
+            message = (
+                str(exc) if isinstance(exc, ReleaseError) else "Invalid release metadata from GitHub."
+            )
+            self.report_error(message, checking=True)
+            raise ReleaseError(message) from exc
         with self.store.open(True) as db:
             put(db, "updates", dict(checked=now(), latest=tag, compatible=compatible))
+            status = "compatible" if compatible else "requires a new Docker image"
+            app_log(db, f"GitHub update check succeeded. Latest release v{tag} ({status}).")
+
+    def report_error(self, message, checking=False):
+        with self.store.open(True) as db:
+            info = dict(checked=now()) if checking else get(db, "updates", {})
+            info.update(message=message, retry_after=now() + 3600)
+            put(db, "updates", info)
+            app_log(db, message, "error")
 
     def change(self, action, value=None):
         if not self.lock.acquire(False):
@@ -116,12 +173,15 @@ class Updates:
                 with self.store.open(True) as db:
                     put(db, "auto_update", value)
                     event(db, None, "Automatic updates", "On" if value else "Off")
+                    app_log(db, "Automatic updates " + ("enabled." if value else "disabled."))
             elif action in ("install", "rollback"):
                 self.stage(info, value, action == "rollback")
             elif action == "scheduled":
                 if not info["automatic"]:
                     return
-                if now() - (info["checked"] or 0) >= 86400:
+                if info["retry_after"] and now() < info["retry_after"]:
+                    return
+                if info["retry_after"] or now() - (info["checked"] or 0) >= 86400:
                     self.check()
                     with self.store.open() as db:
                         info = self.status(db)
@@ -148,8 +208,17 @@ class Updates:
                 if not info["available"] or target != info["latest"] or not info["compatible"]:
                     raise ValueError("Check for a compatible update first.")
                 version(target)
-                blob = download(f"{HOME}/download/v{target}/{ASSET}", LIMIT)
-                verify(blob, target)
+                try:
+                    blob = download(f"{HOME}/download/v{target}/{ASSET}", LIMIT)
+                    verify(blob, target)
+                except ValueError as exc:
+                    message = (
+                        str(exc)
+                        if isinstance(exc, ReleaseError)
+                        else "Release validation failed. The application was not installed."
+                    )
+                    self.report_error(message)
+                    raise ReleaseError(message) from exc
                 atomic(self.releases.bundle(target), blob)
             with self.jobs.lock:
                 if self.jobs.active or self.plugin.lock.locked():
@@ -162,6 +231,12 @@ class Updates:
                 with self.store.open(True) as db:
                     if rollback:
                         put(db, "auto_update", False)
+                    action = "Rollback" if rollback else "Automatic update" if automatic else "Update"
+                    app_log(db, f"{action} verified. Restarting from v{VERSION} to v{target}.")
+                    info = get(db, "updates", {})
+                    info.pop("retry_after", None)
+                    info.pop("message", None)
+                    put(db, "updates", info)
                     event(
                         db,
                         None,
@@ -183,15 +258,13 @@ class Updates:
                     return
                 try:
                     self.change("scheduled")
+                except ReleaseError:
+                    # The precise failure and next retry are already persisted.
+                    continue
                 except Exception:
                     if self.jobs.restarting:
                         return
-                    with self.store.open(True) as db:
-                        info = get(db, "updates", {})
-                        info.update(
-                            message="Automatic update failed. Check for updates to retry.", checked=now()
-                        )
-                        put(db, "updates", info)
+                    self.report_error("Automatic update failed. Check for updates to retry.")
                     time.sleep(3540)
 
         if self.enabled:

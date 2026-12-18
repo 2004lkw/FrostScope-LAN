@@ -16,7 +16,7 @@ from contextlib import contextmanager, suppress
 from urllib.parse import urlsplit
 
 from .scope import private
-from .store import event, get, now, put, rows
+from .store import app_log, event, get, now, put, rows
 
 KEYS = ("hosts", "cnameRecords")
 
@@ -261,6 +261,9 @@ class Plugin:
 
     def _job(self, servers, apply):
         try:
+            label = "Pi-hole Sync" if apply else "DNS comparison"
+            with self.store.open(True) as db:
+                app_log(db, f"{label} started for {len(servers)} servers.")
             with ThreadPoolExecutor(max_workers=4) as pool:
                 reads = list(pool.map(fetch, servers))
             live = {}
@@ -308,14 +311,18 @@ class Plugin:
                     info["error"] = "Write unverified. Refresh and compare before retrying."
             with self.store.open(True) as db:
                 put(db, "dns_result", report)
-                event(
-                    db,
-                    None,
-                    "Pi-hole Sync" if apply else "DNS comparison",
-                    f"{len(live)} of {len(servers)} read · {sum(s.get('added', 0) for s in report['results'].values())} additions verified · {len(report['conflicts'])} conflicts",
+                added = sum(s.get("added", 0) for s in report["results"].values())
+                errors = sum(bool(s.get("error")) for s in report["results"].values())
+                summary = (
+                    f"{len(live)} of {len(servers)} read · {added} additions verified · "
+                    f"{len(report['conflicts'])} conflicts"
                 )
+                event(db, None, label, summary)
+                level = "warning" if errors or report["conflicts"] else "info"
+                app_log(db, f"{label} finished. {summary} · {errors} errors", level)
         except Exception:
             with self.store.open(True) as db:
+                app_log(db, "Pi-hole operation interrupted. Review backups before retrying.", "error")
                 put(
                     db,
                     "dns_result",

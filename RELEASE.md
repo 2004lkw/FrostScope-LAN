@@ -1,17 +1,12 @@
-# FrostScope v0.3.0
+# FrostScope v0.3.1
 
-- **Network map** shows one /24 or all configured networks. Combine Web, Services and Ping layers, open address details and find the longest stretch without responses.
-- **Ping devices** is on by default for addresses already included in a scan. An unanswered ping never hides a responding website or service. Unsupported ping checks and untested addresses stay distinct.
-- **Scan progress** shows completed checks and separate counts for web responses, service responses and ping replies. Services is now directly below Websites in the sidebar.
-- **Services** adds a searchable table with editable ports, 21 new opt-in presets and custom TCP checks. Verify checks the definition locally. An open port alone cannot identify IIS, LDAP or any other application.
-- **Schedule** supports hours, minutes and seconds or a repeat period in days at a local time. Calendar schedules keep their time zone across restarts.
-- **Settings → Data → Export data** offers five report types, row filters and column selection for CSV and HTML.
-- The sidebar version opens GitHub in a new tab. Dashboard sign-in and Automatic scans have shorter labels.
+- **Logs** appears below Scan history. Switch between Combined, Application and Scanner, search for a message or scan number, filter by severity and export matching entries as CSV.
+- **Scanner logs** track progress and results, including interrupted runs and unavailable ping checks. Select a recent scan number to open its results.
+- **Application logs** record startup, sign-ins, settings changes, Pi-hole operations and updates. The dashboard retains up to 5,000 entries across both sources, starting with this release.
+- **Update diagnostics** tell you which hostname failed and distinguish DNS, HTTPS, certificate, rate limit and download errors. Automatic checks retry network failures after an hour. Certificate and release signature verification remain enabled.
 
 ## Upgrade
 
-Existing v0.2.1 installations can use **Settings → Updates → Check for updates → Update now**. The signed application bundle works with the same image runtime. Back up the database first and allow active operations to finish.
+Back up the database and allow any active jobs to finish. Use **Settings → Updates → Check for updates → Update now**. Versions 0.2.1 and 0.3.0 can install this signed application directly. If automatic updates are enabled, the application can install while idle. Sign in again after the restart. The Docker image version can stay at the earlier version.
 
-For offline Portainer installs, import the matching Docker archive. Edit only the image tag on the existing stack to `ghcr.io/2004lkw/frostscope-lan:0.3.0`. Leave re-pulling off. Preserve the original volume, settings and port mapping. Sign back in with your existing passphrase. This update does not request an inventory reset.
-
-New installations can follow the [Portainer guide](https://github.com/2004lkw/FrostScope-LAN#installation). The dashboard uses HTTP on the LAN or VPN. Keep backups and exports private.
+For a new installation, follow the [Portainer guide](https://github.com/2004lkw/FrostScope-LAN#installation).

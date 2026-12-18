@@ -14,8 +14,23 @@ from werkzeug.exceptions import HTTPException
 from . import VERSION, catalog, pihole, reachability, scope, services, timing, transfer
 from .access import Access
 from .jobs import Jobs
-from .store import Store, clear_inventory, clear_once, directory, event, get, now, put, rows, settings
-from .updates import Updates
+from .store import (
+    LOG_LIMIT,
+    Store,
+    app_log,
+    clear_inventory,
+    clear_once,
+    directory,
+    event,
+    get,
+    log_rows,
+    now,
+    put,
+    rows,
+    scan_log,
+    settings,
+)
+from .updates import ReleaseError, Updates
 
 
 def create(directory_path=None, password=None, scheduler=False):
@@ -69,6 +84,11 @@ def create(directory_path=None, password=None, scheduler=False):
         if isinstance(e, (TypeError, KeyError, OverflowError, csv.Error)):
             return jsonify(error="Invalid input."), 400
         logging.exception("Request failed")
+        try:
+            with store.open(True) as db:
+                app_log(db, f"Dashboard request failed ({type(e).__name__}).", "error")
+        except sqlite3.Error:
+            pass
         return jsonify(error="Request failed. Check the container log."), 500
 
     def body():
@@ -100,6 +120,8 @@ def create(directory_path=None, password=None, scheduler=False):
                 valid = access.verify(data.get("password"))
             if not valid:
                 failures.append(now())
+                with store.open(True) as db:
+                    app_log(db, "Dashboard authentication failed.", "warning")
                 message = "Incorrect setup code." if access.code is not None else "Incorrect passphrase."
                 return jsonify(error=message), 400 if change else 401
             if change:
@@ -111,6 +133,10 @@ def create(directory_path=None, password=None, scheduler=False):
             session.clear()
             session.update(ok=True)
             session.permanent = True
+            with store.open(True) as db:
+                app_log(
+                    db, "Dashboard passphrase changed." if change else "Dashboard sign-in successful."
+                )
         return jsonify(ok=True)
 
     @app.post("/api/login")
@@ -124,7 +150,26 @@ def create(directory_path=None, password=None, scheduler=False):
     @app.post("/api/logout")
     def logout():
         session.clear()
+        with store.open(True) as db:
+            app_log(db, "Signed out of the dashboard.")
         return jsonify(ok=True)
+
+    @app.get("/api/logs")
+    @app.get("/api/logs.csv")
+    def logs():
+        export = request.path.endswith(".csv")
+        with store.open() as db:
+            entries = log_rows(db, request.args, export)
+        if export:
+            return transfer.csv_file(
+                "frostscope-logs.csv",
+                [["Time (UTC)", "Source", "Level", "Scan ID", "Message"]]
+                + [
+                    [transfer.stamp(e["ts"]), e["source"], e["level"], e["run"], e["message"]]
+                    for e in entries
+                ],
+            )
+        return jsonify(items=entries[:100], more=len(entries) > 100, limit=LOG_LIMIT)
 
     @app.get("/api/state")
     def state():
@@ -312,6 +357,9 @@ def create(directory_path=None, password=None, scheduler=False):
             put(db, "settings", cfg)
             put(db, "ready", True)
             jobs.deny = scope.blocked(cfg["exclude"])
+            app_log(
+                db, "Settings saved. Automatic scans " + ("enabled." if cfg["scheduled"] else "paused.")
+            )
             event(
                 db,
                 None,
@@ -325,7 +373,11 @@ def create(directory_path=None, password=None, scheduler=False):
         data = body()
         if data.get("action") not in ("check", "install", "rollback", "automatic"):
             abort(400)
-        updates.change(data["action"], data.get("value"))
+        try:
+            updates.change(data["action"], data.get("value"))
+        except ReleaseError as exc:
+            with store.open() as db:
+                return jsonify(error=str(exc), updates=updates.status(db)), 400
         with store.open() as db:
             return jsonify(updates.status(db))
 
@@ -341,7 +393,11 @@ def create(directory_path=None, password=None, scheduler=False):
 
     @app.post("/api/stop")
     def stop():
-        jobs.stop.set()
+        with jobs.lock:
+            jobs.stop.set()
+            if jobs.active:
+                with store.open(True) as db:
+                    scan_log(db, jobs.active, "Stop requested.", "warning")
         return jsonify(ok=True)
 
     @app.post("/api/export")
@@ -377,7 +433,9 @@ def create(directory_path=None, password=None, scheduler=False):
             if jobs.active or jobs.restarting:
                 raise ValueError("Wait until the current scan or update is finished.")
             with store.open(True) as db:
-                return jsonify(added=transfer.ingest(db, data))
+                added = transfer.ingest(db, data)
+                app_log(db, f"Imported {added} historical entries.")
+                return jsonify(added=added)
 
     @app.post("/api/inventory/reset")
     def reset_inventory():
@@ -390,6 +448,7 @@ def create(directory_path=None, password=None, scheduler=False):
                 )
             with store.open(True) as db:
                 clear_inventory(db)
+                app_log(db, "Inventory and scan history cleared.", "warning")
         return jsonify(ok=True)
 
     @app.get("/api/backup")
@@ -430,6 +489,10 @@ def create(directory_path=None, password=None, scheduler=False):
         request_id = os.getenv("FROSTSCOPE_CLEAR_INVENTORY_ONCE")
         if request_id and clear_once(store, request_id):
             print("Inventory and history cleared. Settings and DNS backups preserved.", flush=True)
+        with store.open(True) as db:
+            app_log(db, f"FrostScope v{VERSION} started.")
+            if updates.releases.state().get("failure"):
+                app_log(db, "An update failed its startup check. Automatic updates are paused.", "error")
         jobs.schedule()
         updates.schedule()
     return app

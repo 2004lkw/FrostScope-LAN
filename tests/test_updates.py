@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, build_opener
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -18,10 +20,49 @@ import package_app
 from frostscope import VERSION
 from frostscope.app import create
 from frostscope.store import get
-from frostscope.updates import API
+from frostscope.updates import API, ReleaseError, download
 
 NEXT = "999.1.0"
 PASSWORD = "ephemeral-local-fixture"
+
+
+class DownloadTests(unittest.TestCase):
+    def test_transport_diagnostics_hide_sensitive_details(self):
+        cases = [
+            (URLError(socket.gaierror(-3, "private")), "DNS"),
+            (URLError(ssl.SSLCertVerificationError("private")), "Certificate verification"),
+            (ssl.SSLError("private"), "TLS"),
+            (TimeoutError("private"), "timed out"),
+            (URLError(ConnectionRefusedError("private")), "refused"),
+            (HTTPError(API, 404, "private", {}, None), "HTTP 404"),
+            (HTTPError(API, 403, "private", {"X-RateLimit-Remaining": "0"}, None), "rate limit"),
+        ]
+        for cause, match in cases:
+            with self.subTest(match=match), patch("frostscope.updates.build_opener") as build:
+                build.return_value.open.side_effect = cause
+                with self.assertRaisesRegex(ReleaseError, match) as error:
+                    download(API, 1024)
+                self.assertIn("api.github.com", str(error.exception))
+                self.assertNotIn("private", str(error.exception))
+
+    def test_asset_diagnostics_use_final_hostname_only(self):
+        from urllib.request import Request
+
+        def redirect(handler):
+            handler.redirect_request(
+                Request("https://github.com/"),
+                None,
+                302,
+                "",
+                {},
+                "https://release-assets.githubusercontent.com/private?token=private",
+            )
+            raise URLError(socket.gaierror(-3, "private"))
+
+        with patch("frostscope.updates.build_opener", side_effect=redirect):
+            with self.assertRaisesRegex(ReleaseError, "release-assets.githubusercontent.com") as error:
+                download("https://github.com/", 1024)
+        self.assertNotIn("private", str(error.exception))
 
 
 class UpdateTests(unittest.TestCase):
@@ -82,6 +123,43 @@ class UpdateTests(unittest.TestCase):
         self.meta = self.meta.replace(launcher.ASSET.encode(), b"other.fsu")
         self.assertFalse(self.change("check").json["compatible"])
         self.assertEqual(self.change("install", NEXT).status_code, 400)
+
+    def test_retry_after_dns_failure_and_recover(self):
+        self.change("automatic", True)
+        self.assertTrue(self.change("check").json["available"])
+        self.network.side_effect = ReleaseError("DNS lookup failed for api.github.com.")
+        failure = self.change("check")
+        self.assertEqual(failure.status_code, 400)
+        info = failure.json["updates"]
+        self.assertIn("DNS lookup", info["message"])
+        self.assertFalse(info["available"])
+        self.assertEqual(self.client.get("/api/state").json["updates"]["message"], info["message"])
+        self.network.reset_mock()
+        self.network.side_effect = None
+        self.network.return_value = self.meta
+        self.updates.change("scheduled")
+        self.network.assert_not_called()
+        self.updates.jobs.active = 2
+        with patch("frostscope.updates.now", return_value=info["retry_after"]):
+            self.updates.change("scheduled")
+        self.network.assert_called_once()
+        recovered = self.client.get("/api/state").json["updates"]
+        self.assertEqual(recovered["message"], "")
+        self.assertIsNone(recovered["retry_after"])
+        self.assertTrue(recovered["available"])
+
+    def test_failed_asset_download_can_be_retried_manually(self):
+        self.change("check")
+        self.network.side_effect = ReleaseError(
+            "DNS lookup failed for release-assets.githubusercontent.com."
+        )
+        failure = self.change("install", NEXT)
+        self.assertIn("release-assets", failure.json["updates"]["message"])
+        self.assertTrue(failure.json["updates"]["available"])
+        self.assertNotIn("pending", self.releases.state())
+        self.network.side_effect = None
+        self.network.return_value = self.meta
+        self.assertEqual(self.change("check").json["message"], "")
 
     def test_schedule_waits_until_idle_and_preserves_preferences(self):
         self.assertTrue(self.change("automatic", True).json["automatic"])

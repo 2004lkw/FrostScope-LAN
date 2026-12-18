@@ -278,3 +278,49 @@ body:has(#settings) #notice{bottom:94px}
   .duration input,.scanLimits input{padding:8px 5px}
   #dataPanel>.row{gap:8px}
 }
+
+/* The log viewer keeps its controls in place while new entries arrive. */
+.logControls,.logStatus,.logPages,.logSources,.logStatus label,.logLevel{
+  display:flex;align-items:center;gap:10px
+}
+.logControls,.logStatus,.logPages{flex-wrap:wrap;justify-content:space-between}
+.logControls .search{height:43px;min-width:225px}
+.logSources{background:#0a192a;border:1px solid #28425c;padding:3px;gap:2px;border-radius:10px}
+.logSources button{background:none;border-color:transparent;color:var(--muted);padding:7px 12px}
+.logSources button:hover{color:var(--text)}
+.logSources button[aria-pressed=true]{background:#183c59;color:#a1dcff;border-color:#275779}
+.logStatus{margin:16px 0 10px;color:var(--muted)}
+.logStatus label{cursor:pointer;font-size:13px;margin:0;gap:7px}
+.logStatus input{width:16px;height:16px;accent-color:var(--ice);margin:0}
+.logEntry{
+  display:grid;align-items:center;gap:18px;grid-template-columns:109px 78px 90px minmax(0,1fr);
+  padding:13px 2px;border-top:1px solid var(--line);font-size:13px
+}
+.logEntry time{color:#d1e5f9;font-variant-numeric:tabular-nums;white-space:nowrap}
+.logEntry time small{font-size:11px}
+.logLevel{gap:7px;font-size:12px;font-weight:600;color:#afd0ee}
+.logLevel.warning{color:#f4c775}
+.logLevel.error{color:var(--coral);margin:0;padding:0;min-height:0}
+.logSource{justify-self:start;font-size:12px;font-weight:580;border-radius:6px;padding:4px 9px}
+.logSource.application{color:#a8daff;background:#193956}
+.logSource.scanner{color:var(--mint);background:#123a3f}
+.logMessage{overflow-wrap:anywhere;line-height:1.65}
+.logScan{font-variant-numeric:tabular-nums;margin-right:8px;font-size:13px;color:var(--ice)}
+button.logScan{padding:0;border-radius:3px}
+button.logScan:hover{text-decoration:underline}
+.logPages:has(button:not([hidden])){padding-top:15px;border-top:1px solid var(--line)}
+#logOlder{margin-left:auto}
+@media(max-width:800px){
+  .logSources{width:100%}
+  .logSources button{flex:1;padding:7px 3px;font-size:12px}
+  .logControls .search{flex-basis:160px;min-width:150px}
+  .logEntry{gap:8px 12px;grid-template-columns:1fr auto auto}
+  .logEntry time{font-size:12px}
+  .logMessage{grid-column:1/-1}
+  .logStatus{gap:5px 12px}
+}
+@media(max-width:490px){
+  .logControls .search,.logControls select{flex-basis:100%;width:100%}
+  .logEntry{column-gap:8px}
+  .logSource{padding:3px 6px}
+}

@@ -23,7 +23,7 @@ HTTP traffic includes your dashboard passphrase, session and directory data with
 
 ### Registry and Compose alternative
 
-Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.3.0`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.3.0 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.3.1`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.3.1 .` followed by `docker compose -f portainer-offline.yaml up -d`.
 
 ### Dashboard sign-in and changing an existing port
 
@@ -105,19 +105,25 @@ Use HTTPS with verified certificates or a verified per-server fingerprint wherev
 
 Open **Settings → Data → Export data** to select Websites, Network map, Service results (when enabled), Scan history or Activity. Choose CSV or standalone HTML, then pick columns. The website and service pages can export the current filtered view. Map exports can cover one /24 or the entire scope. History and activity exports include older rows beyond the dashboard display limit. For a future website reimport keep **Endpoint** and **HTTP status at /** in the CSV.
 
+## Logs
+
+Open **Logs** below **Scan history**. Choose **Combined**, **Application** or **Scanner**, select a level and search by message or scan number, such as `Scan #42`. Select a recent scan number to view its results. Live updates pause when you browse older pages. **Refresh** returns to the latest entries. **Export CSV** includes every retained entry matching the filters, with timestamps in UTC.
+
+The dashboard keeps up to 5,000 entries across both sources in the data volume. Recording starts with this release. Application entries cover startup, sign-ins, settings, Pi-hole operations and updates. Scanner entries summarize each run, including progress, cancellations, interruptions and unavailable ping checks. The viewer requires a dashboard session. It excludes credentials, setup codes, raw HTTP responses, DNS records and signed download links. For faults before the dashboard starts, check the container log in Portainer.
+
 ## Backups and upgrades
 
 **Settings → Data → Backup database** downloads the SQLite directory including history, previews, notes, preferences and saved DNS records. Keep backups and exports private. Container environment variables, including passwords, need their own backup.
 
 ### Clear inventory and history
 
-In **Settings → Data**, choose **Clear inventory and history** and type `CLEAR`. This permanently removes websites, custom names, notes, favorites, previews, service and ping results, scan runs and activity. It keeps your configuration, exclusions, dashboard sign-in and DNS snapshots. Active operations must finish first. An interval schedule waits one full interval after a reset. Calendar schedules keep their dates. Save a database backup first if you need a copy.
+In **Settings → Data**, choose **Clear inventory and history** and type `CLEAR`. This permanently removes websites, custom names, notes, favorites, previews, service and ping results, scan runs, scanner logs and activity. It keeps your configuration, exclusions, application logs, dashboard sign-in and DNS snapshots. Active operations must finish first. An interval schedule waits one full interval after a reset. Calendar schedules keep their dates. Save a database backup first if you need a copy.
 
 For a one-time administrator reset on redeployment, the optional container environment variable `FROSTSCOPE_CLEAR_INVENTORY_ONCE` accepts `CLEAR-` followed by a unique 32-character lowercase hex ID. This is destructive on startup. It is absent from standard stacks. A marker in the database prevents the same ID from clearing the same database twice. Remove the variable after use and before restoring an older backup.
 
 ### First upgrade from 0.1.0
 
-Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.3.0`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
+Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.3.1`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
 
 ### In-app updates
 
@@ -126,6 +132,12 @@ Use **Settings → Updates → Check for updates** to contact the public GitHub 
 The container verifies an Ed25519 signature, version and runtime before launching the app. The bundled launcher checks startup locally and falls back if it fails. Sign in again after each restart. Once an update succeeds, **Roll back** returns to the previous application and disables automatic installation. Rollback keeps current data. The application version can be newer than the Docker image. Changes to the launcher, base runtime or dependencies require a fresh Docker image in Portainer. Store only backwards-compatible data changes in app-only updates.
 
 Keep the same stack name and named volume across upgrades. Import the new archive and update the image tag for offline installs, or pull the new version from GHCR. Redeploy the stack without deleting the volume. For a full restore, stop FrostScope, preserve the current volume, and copy the backup as `frostscope.sqlite3` into a new empty data volume owned by UID/GID 10001. Mount that volume at `/data` and start FrostScope. The CSV import is for discovery history only.
+
+### Troubleshooting updates
+
+Check **Settings → Updates** or **Logs → Application** for the failing hostname and error. For a DNS failure, check whether the container's DNS server received the lookup and whether its upstream resolvers replied. Release metadata uses `api.github.com`. Downloads use `github.com` and GitHub's asset hosts. If DNS succeeds but HTTPS fails, check outbound TCP 443, the system clock and certificate trust. A GitHub rate limit or release error has a separate HTTP status. Keep certificate and signature verification enabled.
+
+After correcting the cause, select **Check for updates**. With automatic updates enabled, a successful manual check can also trigger installation while idle. The automatic checker retries failed network requests after an hour. Successful checks retain the normal daily schedule.
 
 ## Development
 

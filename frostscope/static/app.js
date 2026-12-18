@@ -5,6 +5,7 @@ const num=v=>Number(v).toLocaleString();
 const date=v=>v?new Date(v*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Never";
 const age=v=>{let d=Math.max(0,Date.now()/1000-v);return !v?"Never":d<60?"Just now":d<3600?Math.floor(d/60)+" min ago":d<86400?Math.floor(d/3600)+" hr ago":Math.floor(d/86400)+" days ago"};
 const paths={
+ logs:"M4 3h16v18H4zM8 8h8M8 12h8M8 16h4",
  network:"M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h6v6h-6z",
  home:"M3 10 12 3l9 7v11h-6v-8H9v8H3Z",sites:"M3 4h18v16H3ZM3 9h18M6 6.5h.1M9 6.5h.1",
  history:"M4 11a8 8 0 1 1 2 7M4 5v6h6M12 7v5l3 2",
@@ -70,7 +71,7 @@ function passwordDialog(){
 }
 function resetDialog(){
   showDialog("Clear inventory and history?",`<form id="inventoryReset">
-    <p>This permanently deletes all websites (${num(db.sites.length)}), custom names, favorites, notes, previews, service and ping results, scan history and activity.</p>
+  <p>This permanently deletes all websites (${num(db.sites.length)}), custom names, favorites, notes, previews, service and ping results, scan history, scanner logs and activity.</p>
     <p>Settings, exclusions, sign-in and Pi-hole backups stay intact. Your Pi-hole servers are untouched.</p>
     <p><a href="/api/backup" download>Download a database backup first</a></p>
     <label>Type CLEAR to confirm<input name="confirmation" pattern="CLEAR" autocomplete="off" required></label>
@@ -91,6 +92,7 @@ async function api(path,data,file=false){
   if(!r.ok){
     if(r.status===401 &&path!=="login")lock();
     const err=await r.json().catch(()=>({}));
+    if(db&&path==="updates"&&err.updates)db.updates=err.updates;
     throw new Error(err.error||`Request failed (${r.status})`);
   }
   return file?r.blob():r.json();
@@ -102,7 +104,7 @@ function showDialog(title,contents){
 function sidebar(){
   const links=[...(db.settings.homepage?[["home","Home"]]:[]),["sites","Websites"],
     ...(db.settings.services?[["services","Services","Ports on known devices"]]:[]),
-    ["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],
+    ["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
     ["scan","Targeted scan"],...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[])];
   const nav=([k,t,hint])=>`<a href="#${k}" class="${page===k?"sel":""}">${icon(k)}${hint?`<span>${t}<span class="navHint">${hint}</span></span>`:t}${k==="sites"?`<small>${db.sites.filter(s=>s.state==="online"&&!s.excluded).length}</small>`:""}</a>`;
   $("#sidebar").innerHTML=`<div class="brand"><img src="/assets/mark.svg" alt="">FrostScope</div><nav>
@@ -261,7 +263,9 @@ function updatePanel(u){
   const msg = u.restarting?"Restarting FrostScope…":u.message||(u.available?(u.compatible?"A signed update is available.":"This release needs a new Docker image. Import it in Portainer and keep your existing data volume."):u.latest?"You’re up to date.":"Check GitHub for a new stable release.");
   return `<div class="section"><h2>Updates</h2><a href="${esc(u.notes)}" target="_blank" rel="noopener noreferrer">Release notes ${icon("open",14)}</a></div>
   <div class="releaseInfo">${[["Installed","v"+u.current],["Latest",u.latest?"v"+u.latest:"—"],["Docker image","v"+u.base]].map(([t,v])=>`<div><small>${t}</small><strong>${esc(v)}</strong></div>`).join("")}</div>
-  <p role="status">${esc(msg)}</p>
+  <p role="status" class="${u.message?"alert":""}">${esc(msg)}</p>
+  ${u.message?'<a href="#logs/application">View application logs</a>':""}
+  ${u.automatic&&u.retry_after?`<small>Automatic retry after ${esc(date(u.retry_after))}</small>`:""}
   ${u.failure?`<p class="alert">Version ${esc(u.failure)} failed its startup check. FrostScope recovered automatically. Automatic updates are paused.</p>`:""}
   <small>Last checked ${esc(date(u.checked))}</small>
   <div class="row wrap">
@@ -431,7 +435,7 @@ async function render(keep=false){
   hidePreview();
   document.body.classList.remove("menuOpen");
   let [to,id]=location.hash.slice(1).split("/");
-  if(!["home","sites","network","history","settings","activity","runs","site","scan","dns","services"].includes(to)||
+  if(!["home","sites","network","history","settings","activity","runs","logs","site","scan","dns","services"].includes(to)||
     (to==="services"&&!db.settings.services)||(to==="dns"&&!db.settings.pihole)||(to==="home"&&!db.settings.homepage)){
     to=db.settings.homepage?"home":"sites";
   }
@@ -442,10 +446,11 @@ async function render(keep=false){
     window.scrollTo(0,0);
   }
   sidebar();
-  const content=page==="settings"?settingsView():page==="activity"?heading("Activity","Latest discoveries and status changes.")+timeline(db.events):
+  const content=page==="logs"?logsView():page==="settings"?settingsView():page==="activity"?heading("Activity","Latest discoveries and status changes.")+timeline(db.events):
     page==="runs"?runs():page==="site"?await details(find(id)):page==="scan"?targeted():page==="network"?await networkView():page==="services"?await servicesView():page==="dns"?await dns():directoryView(page==="home");
   if(token!==renderId)return;
   $("#page").innerHTML=content;
+  if(page==="logs")await openLogs(id);
   if(page==="settings"){
     filterChecks();
     if(id==="services")$("#servicePanel").scrollIntoView({block:"start"});
@@ -602,7 +607,11 @@ setInterval(async()=>{
     sidebar();
     if((old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id)&&["home","sites","network","history","activity","runs","services"].includes(page)&&
        !document.activeElement.closest?.(".toolbar, .mapToolbar :focus-visible")&&$("#tip").hidden)await render(true);
+    if(page==="settings"&&$("#updates")&&!asking&&JSON.stringify(old.updates)!==JSON.stringify(db.updates)){
+      $("#updates").innerHTML=updatePanel(db.updates);
+    }
     if(page==="dns"&&(old.pluginBusy||db.pluginBusy))await render(true);
+    if(page==="logs")await refreshLogs();
   }catch(err){problem(err)}finally{polling=false}
 },1000);
 (async()=>{

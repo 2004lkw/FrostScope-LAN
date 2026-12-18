@@ -6,7 +6,7 @@ import threading
 import time
 
 from . import catalog, probe, reachability, scope, services, timing
-from .store import get, now, put, record, rows, settings
+from .store import get, now, put, record, rows, scan_log, settings
 
 
 class Jobs:
@@ -86,6 +86,12 @@ class Jobs:
                                   VALUES(?,?,'running',?,?,?,0)""",
                     (mode, now(), plan["ranges"], plan["ports"], len(pairs) + len(cfg["_ping_ips"])),
                 ).lastrowid
+                scan_log(
+                    db,
+                    run,
+                    f"{mode.capitalize()} scan started. Ping targets: {len(cfg['_ping_ips']):,}. "
+                    f"Web checks: {len(pairs):,}.",
+                )
                 if mode in ("scheduled", "full"):
                     put(db, "last_full", now())
                 if mode == "scheduled" and cfg["schedule_mode"] == "calendar":
@@ -105,9 +111,9 @@ class Jobs:
                 asyncio.run(self._services(run, cfg))
             if self.stop.is_set():
                 state = "cancelled"
-        except Exception:
+        except Exception as exc:
             logging.exception("Job failed")
-            state, reason = "failed", "Scan interrupted. Check the service log."
+            state, reason = "failed", f"Scan interrupted ({type(exc).__name__})."
         finally:
             with self.lock:
                 with self.store.open(True) as db:
@@ -115,12 +121,23 @@ class Jobs:
                         "UPDATE runs SET state=?,ended=?,message=? WHERE id=?",
                         (state, now(), reason, run),
                     )
+                    r = db.execute("SELECT * FROM runs WHERE id=?", (run,)).fetchone()
+                    level = {"failed": "error", "cancelled": "warning"}.get(state, "info")
+                    scan_log(
+                        db,
+                        run,
+                        f"{reason or 'Scan ' + state + '.'} {r['done']:,} of {r['total']:,} checks "
+                        f"in {r['ended'] - r['started']}s. Web responses: {r['hits']:,}. "
+                        f"Service responses: {r['service_hits']:,}. Ping replies: {r['replies']:,}.",
+                        level,
+                    )
                 self.active = None
 
     async def _services(self, run, cfg):
         with self.store.open(True) as db:
             items = services.plan(db, cfg)
             db.execute("UPDATE runs SET total=total+? WHERE id=?", (len(items), run))
+            scan_log(db, run, f"Service checks planned for known devices: {len(items):,}.")
         width = min(8, cfg["workers"])
         for index in range(0, len(items), width):
             if self.stop.is_set():
@@ -178,14 +195,29 @@ class Jobs:
             await self._pings(run, cfg)
             if self.stop.is_set():
                 return
+            with self.store.open(True) as db:
+                r = db.execute(
+                    "SELECT pings,replies,ping_errors FROM runs WHERE id=?", (run,)
+                ).fetchone()
+                scan_log(db, run, f"Ping replies: {r['replies']:,} of {r['pings']:,} checks.")
+                if r["ping_errors"]:
+                    scan_log(
+                        db,
+                        run,
+                        f"Ping unavailable for {r['ping_errors']:,} addresses. "
+                        "Check ICMP permissions or routing.",
+                        "warning",
+                    )
         tasks = iter(pairs)
         batch = []
         last_save = time.monotonic()
         next_start = last_save
         done = 0
+        processed = 0
+        next_progress = 25
 
         def flush():
-            nonlocal last_save, done
+            nonlocal last_save, done, processed, next_progress
             with self.store.open(True) as db:
                 added = hits = 0
                 for ip, port, result in batch:
@@ -198,6 +230,16 @@ class Jobs:
                     "UPDATE runs SET done=done+?,hits=hits+?,added=added+? WHERE id=?",
                     (done, hits, added, run),
                 )
+                processed += done
+                if done and processed * 100 >= next_progress * len(pairs):
+                    current = db.execute("SELECT hits,added FROM runs WHERE id=?", (run,)).fetchone()
+                    scan_log(
+                        db,
+                        run,
+                        f"Web checks: {processed:,} of {len(pairs):,}. "
+                        f"Responses: {current['hits']:,}. New entries: {current['added']:,}.",
+                    )
+                    next_progress = (processed * 4 // len(pairs) + 1) * 25
             done = 0
             batch.clear()
             last_save = time.monotonic()
