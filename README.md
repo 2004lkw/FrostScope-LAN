@@ -23,13 +23,13 @@ HTTP traffic includes your dashboard passphrase, session and directory data with
 
 ### Registry and Compose alternative
 
-Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.2.1`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.2.1 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.3.0`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.3.0 .` followed by `docker compose -f portainer-offline.yaml up -d`.
 
 ### Dashboard sign-in and changing an existing port
 
 The default stack uses a salted scrypt hash in `/data/dashboard.scrypt`. Change it under **Settings → Dashboard sign-in**. This file stays outside the database and its exports. Protect the persistent volume and container logs. An optional [Docker secret](https://docs.docker.com/compose/how-tos/use-secrets/) can supply the initial or replacement passphrase. Grant the service read access to the secret and set `FROSTSCOPE_PASSWORD_FILE` in its environment to the mounted file path. The file must be readable by UID 10001. Restart to apply file changes. Use one password source at a time.
 
-Existing installations can install the signed app update first. Starting v0.2.1 with the old `FROSTSCOPE_PASSWORD` automatically saves the hash once. Verify it under **Settings → Dashboard sign-in**, then remove the variable from both the stack YAML and Portainer environment. The saved hash takes precedence over the legacy value. Redeploy with the same volume and rotate the passphrase, since previous stack versions may retain the old one. A rollback to v0.2.0 needs its original password environment variable.
+Existing installations can install the signed app update first. Starting v0.2.1 with the old `FROSTSCOPE_PASSWORD` automatically saves the hash once. Sign back in, then remove the variable from both the stack YAML and Portainer environment. The saved hash takes precedence over the legacy value. Redeploy with the same volume and rotate the passphrase, since previous stack versions may retain the old one. A rollback to v0.2.0 needs its original password environment variable.
 
 An application update cannot change Docker port publishing. Set `FROSTSCOPE_PORT` to the desired host port in the existing stack, or change the host side of the port mapping. Keep the internal port at 8720. Use HTTP on the new port unless you have set up TLS separately.
 
@@ -46,6 +46,18 @@ Select **Save settings** to complete setup. Automatic scans then begin when due.
 * **Online** means a web response was received. Sign-in challenges, redirects and error statuses count. The **Pages & sign-ins** filter narrows this view. After one failed check the status is **Missed**, then **Offline** after two by default. Checks of other sites do not count as failures.
 * Each IP and port has one current record. Protocol, title, status and availability changes appear on the details page. The same machine can present many addresses. Sites that only work with a particular hostname, mutual TLS, unsupported web protocols or other ports may be missed.
 
+## Schedule
+
+**Settings → Schedule → Interval** accepts hours, minutes and seconds. The minimum is one second and the maximum is 30 days. A full scan restarts the interval. An existing interval of 90 minutes appears as 1 hour and 30 minutes after upgrading.
+
+Choose **Days & time** to run every 1–365 days at a wall-clock time. Review the time zone before saving. The first run uses the next occurrence of that time. Later runs count calendar days from that first run. Manual checks leave this date intact. A missed run catches up once. A time in a daylight-saving gap moves forward through the gap, and a repeated time runs only once.
+
+## Network map
+
+Choose **All networks** or one /24. Each 16 × 16 grid runs from .0 to .255, left to right. Only addresses in the configured ranges have selectable cells. Select an address for its latest ping, websites and services. The Web, Services and Ping layers can be shown together. Split colors indicate multiple kinds of response. A filtered response has an outline. Black means the last ping went unanswered and no current web or service result was positive. The longest consecutive stretch is shown for each subnet. An unanswered address may still be in use.
+
+**Settings → Network scope → Ping devices** is on by default. Full and targeted scans send one ICMP echo per included IP, respecting exclusions. A services-only run limits pings to known devices with selected checks. A ping reply alone never adds a device to the service list. The map keeps the latest observations across restarts. Ping uses an unprivileged [Linux ICMP echo socket](https://www.kernel.org/doc/html/latest/networking/ip-sysctl.html#ip-variables). A host policy that prevents ping shows as unavailable. No extra Docker capabilities are required by the stack.
+
 ## The directory
 
 **Website** shows the detected page title. **Custom name** is a separate field. Click a name or dash to edit it. Use **Named** or **Needs a name** to filter your work.
@@ -60,7 +72,9 @@ Star a site to add it to **Home** and drag favorite tiles to reorder them. Disab
 
 ## Optional services
 
-Enable **Settings → Services** to check devices in your web directory and any individual device IPs you supply within your network scope. The service list has its own **Check services** button and also runs after a full or scheduled scan. A targeted web check stays separate. No services are checked until enabled. Use 0 to turn off one port. The same IP and port exclusions apply across the directory.
+Enable **Settings → Services** to check devices in your web directory and any individual device IPs you supply within your network scope. The service list has its own **Check services** button and also runs after a full or scheduled scan. A targeted web check stays separate. No services are checked until enabled. Use the service table to choose rows and adjust ports. Switching a row off preserves its port and history. The same IP and port exclusions apply across the directory.
+
+The table has 25 presets. All 21 new presets, including IIS HTTP, IIS HTTPS, LDAP and LDAPS, start off. Choose **Add service** and enter a preset name or a custom TCP name and port. **Verify** checks the definition locally. Use **Add to table** or **Apply to table**, then **Save settings**. A custom name describes what you expect on that port. A successful connection on an IIS or LDAP port is not proof of which server is running. Each transport and port can be enabled once. Up to 32 checks can be enabled at a time.
 
 **SSH**, **Telnet** and **RDP** use a TCP connection check on ports 22, 23 and 3389 by default. Open means the port accepted a connection. This cannot identify the application or verify login access. **SNMPv3** uses an empty [engine discovery request](https://www.rfc-editor.org/rfc/rfc3414#section-4) on UDP 161. No passwords or community strings are used. Only a matching report counts. Silence, filtered responses and timeouts are **Unknown**. Service checks preserve first and last response times, per-run results and CSV/HTML exports.
 
@@ -87,19 +101,23 @@ The merge is additive. A name with different values of the same record type, inc
 
 Use HTTPS with verified certificates or a verified per-server fingerprint wherever possible for Pi-hole. An HTTP API URL sends credentials unencrypted on that network segment. FrostScope never sends those passwords to dashboard clients. Portainer and Docker administrators can inspect environment variables. Keep them out of Git.
 
+## Exports
+
+Open **Settings → Data → Export data** to select Websites, Network map, Service results (when enabled), Scan history or Activity. Choose CSV or standalone HTML, then pick columns. The website and service pages can export the current filtered view. Map exports can cover one /24 or the entire scope. History and activity exports include older rows beyond the dashboard display limit. For a future website reimport keep **Endpoint** and **HTTP status at /** in the CSV.
+
 ## Backups and upgrades
 
-**Settings → Backup database** downloads the SQLite directory including history, previews, notes, preferences and saved DNS records. Keep backups and exports private. Container environment variables, including passwords, need their own backup.
+**Settings → Data → Backup database** downloads the SQLite directory including history, previews, notes, preferences and saved DNS records. Keep backups and exports private. Container environment variables, including passwords, need their own backup.
 
 ### Clear inventory and history
 
-In **Settings → Data**, choose **Clear inventory and history** and type `CLEAR`. This permanently removes websites, custom names, notes, favorites, previews, service results, scan runs and activity. It keeps your configuration, exclusions, dashboard sign-in and DNS snapshots. Active operations must finish first. A scheduled scan waits one full interval after a reset. Save a database backup first if you need a copy.
+In **Settings → Data**, choose **Clear inventory and history** and type `CLEAR`. This permanently removes websites, custom names, notes, favorites, previews, service and ping results, scan runs and activity. It keeps your configuration, exclusions, dashboard sign-in and DNS snapshots. Active operations must finish first. An interval schedule waits one full interval after a reset. Calendar schedules keep their dates. Save a database backup first if you need a copy.
 
 For a one-time administrator reset on redeployment, the optional container environment variable `FROSTSCOPE_CLEAR_INVENTORY_ONCE` accepts `CLEAR-` followed by a unique 32-character lowercase hex ID. This is destructive on startup. It is absent from standard stacks. A marker in the database prevents the same ID from clearing the same database twice. Remove the variable after use and before restoring an older backup.
 
 ### First upgrade from 0.1.0
 
-Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.2.1`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
+Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.3.0`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
 
 ### In-app updates
 
@@ -111,6 +129,6 @@ Keep the same stack name and named volume across upgrades. Import the new archiv
 
 ## Development
 
-Use Python 3.13, install `requirements.txt`, then run `python -m frostscope`. Local development binds to loopback by default and prints a one-time code on initial setup. The container uses port 8720 internally. Start with a new data directory by setting `FROSTSCOPE_DATA`.
+Use Python 3.13 and install `requirements.txt`. On systems without a time-zone database, such as Windows, also install `tzdata`. Run `python -m frostscope`. Local development binds to loopback by default and prints a one-time code on initial setup. The container uses port 8720 internally. Start with a new data directory by setting `FROSTSCOPE_DATA`.
 
 Run `python -m unittest discover -s tests -v` for the local suite. The Verify workflow also checks JavaScript syntax, starts the Compose stack, and runs the DNS merge against two throwaway Pi-hole servers on a separate CI bridge. The release workflow builds and smoke-tests both image architectures and publishes versioned images and downloadable archives for each stable tag. The application bundle signing key is read from the release workflow’s Actions secret. Only the public verification key ships with the image.

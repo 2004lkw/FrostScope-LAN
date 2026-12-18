@@ -101,7 +101,10 @@ class DirectoryTests(unittest.TestCase):
                 else None
             )
 
-        with patch.object(probe, "check", fake):
+        with (
+            patch.object(probe, "check", fake),
+            patch("frostscope.reachability.ping", return_value=("reply", 1)),
+        ):
             self.post("scan", data)
             self.app.extensions["jobs"].worker.join(4)
         self.assertEqual(self.state()["runs"][0]["state"], "completed")

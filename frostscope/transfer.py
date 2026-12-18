@@ -49,29 +49,76 @@ def dns_file(snap, fmt):
     return download(name + ".json", json.dumps(obj, indent=2), "application/json")
 
 
-def export(sites, fmt):
-    fields = [
+WEBSITE_FIELDS = [
+    "IP address",
+    "Port",
+    "Endpoint",
+    "Website",
+    "HTTP status of website",
+    "Content type of website",
+    "Verified page (2xx)",
+    "Page title or device",
+    "HTTP status at /",
+    "Content type at /",
+    "Status",
+    "First seen",
+    "Last seen",
+    "Last checked",
+    "Response ms",
+    "Excluded",
+    "Label",
+    "Category",
+    "Notes",
+    "Favorite",
+]
+SERVICE_FIELDS = [
+    "Device",
+    "Service",
+    "Port",
+    "Transport",
+    "Last result",
+    "First seen",
+    "Last seen",
+    "Checked",
+    "Monitored",
+    "Excluded",
+]
+REPORT_FIELDS = {
+    "websites": WEBSITE_FIELDS,
+    "services": SERVICE_FIELDS,
+    "network": [
         "IP address",
-        "Port",
-        "Endpoint",
-        "Website",
-        "HTTP status of website",
-        "Content type of website",
-        "Verified page (2xx)",
-        "Page title or device",
-        "HTTP status at /",
-        "Content type at /",
         "Status",
-        "First seen",
-        "Last seen",
-        "Last checked",
-        "Response ms",
+        "Ping",
+        "Ping ms",
+        "Last ping check",
+        "Last reply",
+        "Web ports",
+        "Responding services",
         "Excluded",
-        "Label",
-        "Category",
-        "Notes",
-        "Favorite",
-    ]
+    ],
+    "runs": [
+        "Scan ID",
+        "Mode",
+        "Started",
+        "Ended",
+        "Status",
+        "Networks",
+        "Ports",
+        "Planned",
+        "Completed",
+        "Web responses",
+        "New websites",
+        "Ping checks",
+        "Ping replies",
+        "Ping unavailable",
+        "Message",
+    ],
+    "activity": ["Event ID", "Time", "Event", "IP address", "Port", "Custom name", "Message"],
+}
+
+
+def export(sites, fmt, columns=None):
     data = [
         [
             s["ip"],
@@ -99,22 +146,10 @@ def export(sites, fmt):
         ]
         for s in sites
     ]
-    return table("frostscope", fields, data, fmt, (2, 3, 6))
+    return table("websites", data, fmt, columns, (2, 3, 6))
 
 
-def service_file(items, fmt):
-    fields = [
-        "Device",
-        "Service",
-        "Port",
-        "Transport",
-        "Last result",
-        "First seen",
-        "Last seen",
-        "Checked",
-        "Monitored",
-        "Excluded",
-    ]
+def service_file(items, fmt, columns=None):
     data = [
         [
             s["ip"],
@@ -130,10 +165,82 @@ def service_file(items, fmt):
         ]
         for s in items
     ]
-    return table("frostscope-services", fields, data, fmt, ())
+    return table("services", data, fmt, columns)
 
 
-def table(name, fields, data, fmt, links):
+def network_file(hosts, fmt, columns=None, subnet=None):
+    if subnet and subnet != "all":
+        hosts = [h for h in hosts if h["ip"].rsplit(".", 1)[0] == subnet]
+        if not hosts:
+            raise ValueError("Choose a subnet within your configured network.")
+    data = [
+        [
+            h["ip"],
+            h["status"],
+            h["ping"],
+            h["latency"],
+            stamp(h["checked"]),
+            stamp(h["last"]),
+            ", ".join(str(w["port"]) for w in h["web"]),
+            ", ".join(f"{s['name']} {s['port']}/{s['transport']}" for s in h["services"]),
+            h["excluded"],
+        ]
+        for h in hosts
+    ]
+    return table("network", data, fmt, columns)
+
+
+def history_file(db, report, fmt, columns=None):
+    if report == "runs":
+        data = [
+            [
+                r["id"],
+                r["mode"],
+                stamp(r["started"]),
+                stamp(r["ended"]),
+                r["state"],
+                r["ranges"],
+                r["ports"],
+                r["total"],
+                r["done"],
+                r["hits"],
+                r["added"],
+                r["pings"],
+                r["replies"],
+                r["ping_errors"],
+                r["message"],
+            ]
+            for r in db.execute("SELECT * FROM runs ORDER BY id DESC")
+        ]
+    elif report == "activity":
+        data = [
+            [r["id"], stamp(r["ts"]), r["kind"], r["ip"], r["port"], r["label"], r["message"]]
+            for r in db.execute(
+                "SELECT e.*,s.ip,s.port,s.label FROM events e LEFT JOIN sites s ON s.id=e.site "
+                "ORDER BY e.id DESC"
+            )
+        ]
+    else:
+        raise ValueError("Choose a valid report.")
+    return table(report, data, fmt, columns)
+
+
+def table(report, data, fmt, columns=None, links=()):
+    fields = REPORT_FIELDS[report]
+    name = "frostscope" if report == "websites" else "frostscope-" + report
+    if columns is not None:
+        if (
+            not isinstance(columns, list)
+            or not columns
+            or len(columns) > len(fields)
+            or any(c not in fields for c in columns)
+            or len(set(columns)) != len(columns)
+        ):
+            raise ValueError("Select one or more valid columns for this report.")
+        order = [fields.index(c) for c in columns]
+        fields = columns
+        data = [[row[i] for i in order] for row in data]
+        links = {i for i, old in enumerate(order) if old in links}
     if fmt == "csv":
         return csv_file(name + ".csv", [fields] + data)
     if fmt != "html":

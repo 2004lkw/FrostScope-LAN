@@ -5,7 +5,7 @@ import logging
 import threading
 import time
 
-from . import probe, scope, services
+from . import catalog, probe, reachability, scope, services, timing
 from .store import get, now, put, record, rows, settings
 
 
@@ -23,12 +23,14 @@ class Jobs:
         cfg = settings(db)
         if not cfg["scheduled"] or not get(db, "ready", False):
             return None
-        return get(db, "last_full", 0) + cfg["interval"] * 60
+        if cfg["schedule_mode"] == "calendar":
+            return get(db, "calendar_next")
+        return get(db, "last_full", 0) + timing.interval(cfg)
 
     def schedule(self):
         def tick():
             while True:
-                time.sleep(5)
+                time.sleep(1)
                 try:
                     if self.active:
                         continue
@@ -58,7 +60,8 @@ class Jobs:
                 cfg = settings(db)
                 cfg["_services"] = cfg["services"] and mode != "targeted"
                 pairs = [] if mode == "services" else scope.plan(cfg, target)
-                if mode == "services" and not services.plan(db, cfg):
+                targets = services.plan(db, cfg) if mode == "services" else pairs
+                if mode == "services" and not targets:
                     raise ValueError("Enable Services and add a known device in Settings first.")
                 if mode != "services" and not pairs:
                     raise ValueError("All selected addresses are excluded.")
@@ -68,7 +71,7 @@ class Jobs:
                     plan = dict(
                         ranges="Known devices in scope",
                         ports=", ".join(
-                            f"{services.PROTOCOLS[k]} {cfg[k]}" for k in services.PROTOCOLS if cfg[k]
+                            f"{catalog.label(k)} {port}" for k, port in catalog.enabled(cfg).items()
                         ),
                     )
                 known = {
@@ -77,13 +80,16 @@ class Jobs:
                 }
                 # Refresh known URLs first.
                 pairs.sort(key=lambda p: p not in known)
+                cfg["_ping_ips"] = list(dict.fromkeys(t[0] for t in targets)) if cfg["ping"] else []
                 run = db.execute(
                     """INSERT INTO runs(mode,started,state,ranges,ports,total)
                                   VALUES(?,?,'running',?,?,?)""",
-                    (mode, now(), plan["ranges"], plan["ports"], len(pairs)),
+                    (mode, now(), plan["ranges"], plan["ports"], len(pairs) + len(cfg["_ping_ips"])),
                 ).lastrowid
                 if mode in ("scheduled", "full"):
                     put(db, "last_full", now())
+                if mode == "scheduled" and cfg["schedule_mode"] == "calendar":
+                    put(db, "calendar_next", timing.calendar_after(cfg, now(), due))
             self.stop.clear()
             self.active = run
             self.worker = threading.Thread(target=self._run, args=(run, cfg, pairs, known), daemon=True)
@@ -131,9 +137,40 @@ class Jobs:
                 db.execute("UPDATE runs SET done=done+? WHERE id=?", (len(batch), run))
             await asyncio.sleep(len(batch) / 32)
 
+    async def _pings(self, run, cfg):
+        ips = cfg["_ping_ips"]
+        width = min(16, cfg["workers"])
+        for start in range(0, len(ips), width):
+            if self.stop.is_set():
+                return
+            batch = ips[start : start + width]
+            selected = [ip for ip in batch if (ip, None) not in self.deny]
+            results = await asyncio.gather(
+                *(reachability.ping(ip, cfg["timeout"] / 1000) for ip in selected)
+            )
+            if self.stop.is_set():
+                return
+            with self.store.open(True) as db:
+                reachability.save(
+                    db,
+                    run,
+                    [
+                        (ip, *result)
+                        for ip, result in zip(selected, results)
+                        if (ip, None) not in self.deny
+                    ],
+                )
+                db.execute("UPDATE runs SET done=done+? WHERE id=?", (len(batch), run))
+            if start + width < len(ips):
+                await asyncio.sleep(len(batch) / 32)
+
     async def _scan(self, run, cfg, pairs, known):
         cfg["_allowed_ports"] = scope.ports(cfg["ports"])
         cfg["_blocked"] = lambda pair: pair in self.deny or (pair[0], None) in self.deny
+        if cfg["_ping_ips"]:
+            await self._pings(run, cfg)
+            if self.stop.is_set():
+                return
         tasks = iter(pairs)
         batch = []
         last_save = time.monotonic()

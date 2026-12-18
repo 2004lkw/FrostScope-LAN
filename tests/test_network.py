@@ -1,0 +1,129 @@
+import csv
+import io
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from frostscope import probe, reachability, services, store
+from frostscope.app import create
+
+
+class MapTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.app = create(tmp.name, "network-test-only")
+        self.client = self.app.test_client()
+        self.client.environ_base["HTTP_X_FROSTSCOPE"] = "1"
+        self.post("login", password="network-test-only")
+        self.post(
+            "settings",
+            scheduled=False,
+            ranges="192.168.50.252-192.168.51.5",
+            ports="80 443",
+            exclude="192.168.50.253 192.168.51.4:443",
+            services=True,
+            service_devices="192.168.50.254 192.168.51.4",
+        )
+        self.store = self.app.extensions["store"]
+
+    def post(self, route, **data):
+        response = self.client.post("/api/" + route, json=data)
+        self.assertEqual(response.status_code, 200, response.data[:100])
+        return response
+
+    def network(self):
+        return {x["ip"]: x for x in self.client.get("/api/network").json}
+
+    def test_states_and_export(self):
+        self.assertEqual(self.app.test_client().get("/api/network").status_code, 401)
+        a, b, c, d, e, f = [f"192.168.51.{i}" for i in range(6)]
+        self.assertEqual(self.client.get("/api/state").json["subnets"], ["192.168.50", "192.168.51"])
+        with self.store.open(True) as db:
+            reachability.save(
+                db,
+                1,
+                [
+                    (a, "reply", 1.1),
+                    (b, "silent", None),
+                    (c, "silent", None),
+                    (d, "unavailable", None),
+                    (e, "silent", None),
+                ],
+            )
+            for ip in (a, c):
+                store.record(db, ip, 80, dict(code=200, url=f"http://{ip}/", title="Demo"), 1, 2)
+                services.save(db, 1, (ip, "ssh", 22), "open")
+            services.save(db, 1, (e, "rdp", 3389), "open")
+        hosts = self.network()
+        self.assertEqual(len(hosts), 10)
+        self.assertEqual(hosts["192.168.50.253"]["status"], "Excluded")
+        self.assertEqual(hosts[a]["status"], "Responding")
+        self.assertEqual(hosts[a]["latency"], 1.1)
+        self.assertEqual(hosts[b]["status"], "No response")
+        self.assertEqual(hosts[c]["status"], "Responding")
+        self.assertEqual(hosts[c]["web"][0]["port"], 80)
+        self.assertEqual(hosts[c]["services"][0]["name"], "SSH")
+        self.assertEqual(hosts[d]["status"], "Unknown")
+        self.assertEqual(hosts[e]["status"], "Responding")
+        self.assertEqual(hosts[f]["ping"], "untested")
+        report = self.post(
+            "export", report="network", subnet="192.168.51", columns=["IP address", "Ping", "Status"]
+        )
+        data = list(csv.DictReader(io.StringIO(report.data.decode("utf-8-sig"))))
+        self.assertEqual(len(data), 6)
+        self.assertEqual(data[1]["Status"], "No response")
+        self.post("settings", exclude=e + ":3389")
+        self.assertEqual(self.network()[e]["status"], "No response")
+        self.post("inventory/reset", confirmation="CLEAR")
+        self.assertTrue(all(x["ping"] == "untested" and not x["web"] for x in self.network().values()))
+
+    def run_job(self, **args):
+        with (
+            patch.object(reachability, "ping", return_value=("reply", 2.1)) as ping,
+            patch.object(probe, "check", return_value=None),
+            patch.object(services, "check", return_value="closed"),
+        ):
+            self.post("scan", **args)
+            self.app.extensions["jobs"].worker.join(5)
+        run = self.client.get("/api/state").json["runs"][0]
+        self.assertEqual(run["state"], "completed")
+        self.assertEqual(run["total"], run["done"])
+        self.assertEqual(run["replies"], ping.await_count)
+        return [args.args[0] for args in ping.await_args_list]
+
+    def test_job_scope_and_disabled_ping(self):
+        targets = self.run_job(mode="full")
+        self.assertEqual(len(targets), 9)
+        self.assertEqual(len(set(targets)), 9)
+        self.assertNotIn("192.168.50.253", targets)
+        subset = self.run_job(mode="targeted", ranges="192.168.51.3-192.168.51.4", ports="443")
+        self.assertEqual(subset, ["192.168.51.3"])
+        self.assertEqual(self.run_job(mode="services"), ["192.168.50.254", "192.168.51.4"])
+        self.post("settings", ping=False)
+        self.assertEqual(self.run_job(mode="full"), [])
+        self.assertEqual(self.network()["192.168.51.3"]["status"], "Unknown")
+
+
+class PingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_permission_denied_is_not_silence(self):
+        with (
+            patch.object(reachability.sys, "platform", "linux"),
+            patch.object(reachability.socket, "socket", side_effect=PermissionError),
+        ):
+            self.assertEqual(await reachability.ping("127.0.0.1", 1), ("unavailable", None))
+
+    async def test_echo_reply_requires_matching_token(self):
+        token = b"0123456789"
+        loop = AsyncMock()
+        loop.time = lambda: 1.0
+        loop.sock_recv.side_effect = [b"\0" * 16, b"\x08" + b"\0" * 5 + token, b"\0" * 6 + token]
+        with (
+            patch.object(reachability.sys, "platform", "linux"),
+            patch.object(reachability.socket, "socket"),
+            patch.object(reachability.secrets, "token_bytes", return_value=token),
+            patch.object(reachability.asyncio, "get_running_loop", return_value=loop),
+        ):
+            result = await reachability.ping("127.0.0.1", 1)
+        self.assertEqual(result[0], "reply")
+        self.assertEqual(loop.sock_recv.await_count, 3)

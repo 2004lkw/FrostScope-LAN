@@ -4,18 +4,27 @@ import re
 from ipaddress import IPv4Address, IPv4Network
 from urllib.parse import urlsplit
 
+from . import catalog, timing
+
 LAN = tuple(IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 DEFAULTS = {
     "ranges": "192.168.50.1-192.168.50.254",
     "ports": "80, 443, 3000, 5000, 5001, 8000, 8006, 8080, 8081, 8096, 8123, 8443, 9000, 9090, 9443, 10000",
     "exclude": "",
     "interval": 60,
+    "interval_seconds": 0,
+    "schedule_mode": "interval",
+    "schedule_days": 1,
+    "schedule_time": "09:00",
+    "schedule_zone": "",
     "scheduled": True,
     "homepage": True,
     "previews": True,
     "pihole": False,
     "services": False,
+    "ping": True,
     "service_devices": "",
+    "service_checks": {},
     "ssh": 22,
     "telnet": 23,
     "rdp": 3389,
@@ -99,20 +108,24 @@ def validate(cfg):
         if type(cfg.get(k)) is not type(v):
             raise ValueError("Invalid setting: " + k)
     for k, lo, hi in (
-        ("interval", 1, 43200),
+        ("interval", 0, 43200),
         ("timeout", 250, 5000),
         ("workers", 1, 48),
         ("misses", 1, 10),
     ):
         if not lo <= cfg[k] <= hi:
             raise ValueError(f"{k} must be between {lo} and {hi}.")
-    for kind in ("ssh", "telnet", "rdp", "snmp"):
+    timing.validate(cfg)
+    for kind in catalog.LEGACY:
         if cfg[kind] != 0:
-            ports(str(cfg[kind]))
+            catalog.check_port(cfg[kind])
+    if cfg["service_checks"]:
+        catalog.validate(cfg["service_checks"])
+    cfg = {**cfg, "service_checks": catalog.validate(catalog.configured(cfg))}
     devices = {str(private(address)) for address in items(cfg["service_devices"])}
     if len(devices) > 256 or (cfg["services"] and not devices <= ips(cfg["ranges"])):
         raise ValueError("Add up to 256 individual device IPs inside the saved network scope.")
-    if cfg["services"] and not any(cfg[k] for k in ("ssh", "telnet", "rdp", "snmp")):
+    if cfg["services"] and not catalog.enabled(cfg):
         raise ValueError("Choose a service port or turn off Services.")
     plan(cfg)
     return {k: cfg[k] for k in DEFAULTS}

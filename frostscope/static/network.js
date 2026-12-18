@@ -1,0 +1,152 @@
+"use strict";
+
+let mapSubnet = "all", mapLimit = 16;
+let hosts = new Map();
+const mapLayers = {web:true, services:true, ping:true};
+const subnetOf = ip => ip.slice(0,ip.lastIndexOf("."));
+const subnetOptions = selected => opt("all","All networks",selected) +
+  db.subnets.map(net=>opt(net,net+".0/24",selected)).join("");
+
+function pingLabel(h) {
+  if (h.excluded) return "Excluded";
+  if (!db.settings.ping) return "Ping off";
+  return {reply:`Ping ${h.latency} ms`, silent:"No ping reply", unavailable:"Ping unavailable",
+          untested:"Not pinged"}[h.ping];
+}
+
+function addressLabel(h) {
+  if (h.excluded) return h.ip + " · Excluded";
+  return [h.ip,pingLabel(h),h.web.length ? "Web " + h.web.map(w=>w.port).join(", ") : "",
+    ...h.services.map(s=>s.name+" "+s.port)].filter(Boolean).join(" · ");
+}
+
+function cellColor(h) {
+  if (h.excluded) return "denied";
+  const channels = [];
+  if (h.web.length && mapLayers.web) channels.push("web");
+  if (h.services.length && mapLayers.services) channels.push("services");
+  if (h.ping === "reply" && mapLayers.ping) channels.push("ping");
+  if (channels.length) return "lit " + channels.join("-");
+  if (h.status === "Responding") return "filtered";
+  if (h.status === "No response") return "silent";
+  return h.ping === "unavailable" ? "unavailable" : "untested";
+}
+
+function subnetCard(net) {
+  const cells = [];
+  let quiet = 0, longest = 0, last = 0, online = 0, eligible = 0, first = true;
+  for (let i=0;i<256;i++) {
+    const h = hosts.get(net+"."+i);
+    quiet = h?.status === "No response" ? quiet+1 : 0;
+    if (quiet > longest) {longest=quiet;last=i}
+    if (!h) {
+      cells.push('<span aria-hidden="true" class="outside"></span>');
+      continue;
+    }
+    if (!h.excluded) eligible++;
+    if (h.status === "Responding") online++;
+    const label = esc(addressLabel(h));
+    cells.push(`<button type="button" class="addressCell ${cellColor(h)}"
+      style="grid-row:${1+Math.floor(i/16)};grid-column:${1+i%16}" data-do="network-host" data-id="${h.ip}"
+      tabindex="${first?0:-1}" aria-label="${label}" title="${label}"><span>${i}</span></button>`);
+    first=false;
+  }
+  const span = longest > 1 ? `.${last-longest+1}–.${last} · ${longest} addresses` : `.${last}`;
+  const zoom = mapSubnet === "all" ? net : "all";
+  return `<article class="subnetCard panel">
+    <div class="section"><div><h2>${net}.0/24</h2><small>${online} of ${eligible} responding</small></div>
+      ${btn("network-zoom",zoom==="all"?"All networks":"Expand "+net+".0/24",zoom==="all"?"grid":"open","only",zoom)}</div>
+    <div class="addressGrid" role="group" aria-label="Addresses in ${net}.0/24">${cells.join("")}</div>
+    <div class="quietRange">${longest?`Longest stretch with no response <b>${span}</b>`:"No confirmed gaps"}</div>
+    <div class="addressHint">Select a square for details</div>
+  </article>`;
+}
+
+function networkCards() {
+  const list = mapSubnet === "all" ? db.subnets : [mapSubnet];
+  const all = mapSubnet === "all" && list.length > 1;
+  return `<div class="subnetCards ${all?"":"single"}">${list.slice(0,mapLimit).map(subnetCard).join("")}</div>
+    ${list.length>mapLimit?btn("network-more","Show more subnets","plus"):""}`;
+}
+
+function networkSummary() {
+  const selected = Array.from(hosts.values()).filter(h=>mapSubnet==="all" || subnetOf(h.ip)===mapSubnet);
+  const count = fn=>num(selected.filter(fn).length);
+  const totals = {web:count(h=>h.web.length),services:count(h=>h.services.length),ping:count(h=>h.ping==="reply")};
+  const layers = [["web","Web"],["services","Services"],["ping","Ping"]]
+    .filter(([k])=>k==="web" || db.settings[k])
+    .map(([k,label])=>`<label class="layer ${k}"><input type="checkbox" data-layer="${k}"
+      aria-label="${label}" ${mapLayers[k]?"checked":""}><i></i>${label} <b>${totals[k]}</b></label>`).join("");
+  const unavailable = selected.some(h=>h.ping==="unavailable");
+  const legend = [["silent","No response"],["untested","Untested"],["denied","Excluded"],
+    ["filtered","Hidden layer"],["outside","Outside scope"],["unavailable","Ping unavailable"]];
+  return `<section class="mapToolbar panel">
+    <div class="row wrap"><select id="mapSubnet" aria-label="Subnet">${subnetOptions(mapSubnet)}</select>
+      <div class="row wrap mapLayers" role="group" aria-label="Map layers">${layers}</div>
+      <div class="mapStats"><b>${count(h=>h.status==="Responding")} responding</b>
+        <small>${count(h=>h.status==="No response")} with no response</small></div></div>
+    <div class="mapLegend">${legend.filter(([k])=>k!=="unavailable"||unavailable)
+      .map(([k,label])=>`<span><i class="${k}"></i>${label}</span>`).join("")}</div>
+    ${unavailable?'<p class="alert">Ping is unavailable for some addresses. Web and service checks still count.</p>':""}
+    ${db.settings.ping?"":'<p>Ping is off. Enable it in Settings to show addresses with no response.</p>'}
+    </section>`;
+}
+
+async function networkView() {
+  const data = await api("network");
+  hosts = new Map(data.map(h=>[h.ip,h]));
+  if (!db.subnets.includes(mapSubnet)) mapSubnet="all";
+  return heading("Network map","Each square is one IP, from .0 to .255. Split colors show multiple responses.",
+    btn("export-network","Export","download")) +
+    `<div id="mapContent">${networkSummary()}${networkCards()}</div>
+      <p class="mapNote">Black squares had no ping reply and no positive web or service check. An address can still be in use.</p>`;
+}
+
+function chooseSubnet(net) {
+  mapSubnet = net;
+  mapLimit = 16;
+  $("#mapContent").innerHTML = networkSummary() + networkCards();
+  $("#mapSubnet").focus({preventScroll:true});
+  $("#mapContent").scrollIntoView({block:"start"});
+}
+
+function networkDetails(ip) {
+  const h=hosts.get(ip);
+  if (!h) return;
+  const web=h.web.map(w=>find(w.id)).filter(Boolean);
+  const names=web.map(s=>s.label).filter(Boolean);
+  showDialog(ip, `<div class="hostDetail"><p>${esc([...new Set(names)].join(" · "))}</p>
+    <div class="row wrap"><span class="pill ${h.status==="Responding"?"online":""}">${h.status}</span>
+    ${h.excluded?"":esc(pingLabel(h))}</div>
+    ${h.checked?`<small>Checked ${esc(date(h.checked))} · Last reply ${esc(date(h.last))}</small>`:""}
+    ${h.excluded?"":`<h3>Websites</h3>${web.map(s=>`<div class="event">${endpoint(s,s.label||nameOf(s))}<a href="#site/${s.id}" data-do="close">Port ${s.port} · Details</a></div>`).join("")||"<small>No responding websites</small>"}
+    ${db.settings.services?`<h3>Services</h3>${h.services.map(s=>`<div class="event"><b>${esc(s.name)}</b><span>${s.port}/${s.transport} · ${s.transport==="UDP"?"SNMPv3 reply":"TCP open"}</span></div>`).join("")||"<small>No responding services</small>"}`:""}`}
+  </div>`);
+}
+
+document.addEventListener("change",e=>{
+  if (e.target.id === "mapSubnet") chooseSubnet(e.target.value);
+  if (e.target.dataset.layer) {
+    mapLayers[e.target.dataset.layer]=e.target.checked;
+    for (const cell of document.querySelectorAll(".addressCell")) {
+      cell.className="addressCell "+cellColor(hosts.get(cell.dataset.id));
+    }
+  }
+});
+function showAddress(e) {
+  const cell=e.target.closest(".addressCell");
+  if (cell) cell.closest(".subnetCard").querySelector(".addressHint").textContent=cell.title;
+}
+document.addEventListener("pointerover",showAddress);
+document.addEventListener("focusin",showAddress);
+document.addEventListener("keydown",e=>{
+  if (!e.target.matches(".addressCell")) return;
+  const steps={ArrowUp:-16,ArrowDown:16,ArrowRight:1,ArrowLeft:-1};
+  if (!Object.hasOwn(steps,e.key)) return;
+  e.preventDefault();
+  const ip=e.target.dataset.id, net=subnetOf(ip), step=steps[e.key];
+  for (let i=Number(ip.split(".")[3])+step;i>=0&&i<256;i+=step) {
+    const next=e.target.parentElement.querySelector(`[data-id="${net}.${i}"]`);
+    if (next) {e.target.tabIndex=-1;next.tabIndex=0;next.focus();break}
+  }
+});

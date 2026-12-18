@@ -17,15 +17,16 @@ jobs:
           python-version: '3.13'
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
-      - run: node --check frostscope/static/app.js
+      - run: for file in frostscope/static/*.js; do node --check "$file"; done
       - name: Smoke test the Compose stack
         env:
           FROSTSCOPE_LAN_IP: 127.0.0.1
         run: |
-          docker build -t ghcr.io/2004lkw/frostscope-lan:0.2.1 .
+          docker build -t ghcr.io/2004lkw/frostscope-lan:0.3.0 .
           docker compose -f portainer-offline.yaml up -d --wait --wait-timeout 70
           curl -fsS http://127.0.0.1:4443/api/session | python -c 'import json,sys; assert json.load(sys.stdin)["setup"]'
           docker compose -f portainer-offline.yaml exec -T frostscope python -c 'import os; assert "FROSTSCOPE_PASSWORD" not in os.environ'
+          docker compose -f portainer-offline.yaml exec -T frostscope python -c 'import asyncio; from frostscope.reachability import ping; result = asyncio.run(ping("127.0.0.1", 1)); print(result); assert result[0] == "reply"'
           docker compose -f portainer-offline.yaml down
       - name: Check DNS merge with two isolated Pi-hole servers
         run: |
@@ -38,4 +39,4 @@ jobs:
               -e FTLCONF_misc_privacylevel=3 -e FTLCONF_webserver_port=80 pihole/pihole:latest
           done
           docker run --rm --network frost-test -e GITHUB_ACTIONS=true -e PYTHONPATH=/app \
-            -v "$PWD/tests:/tests:ro" ghcr.io/2004lkw/frostscope-lan:0.2.1 python /tests/live_dns.py
+            -v "$PWD/tests:/tests:ro" ghcr.io/2004lkw/frostscope-lan:0.3.0 python /tests/live_dns.py

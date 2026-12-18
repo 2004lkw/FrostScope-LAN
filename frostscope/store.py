@@ -7,6 +7,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import catalog
 from .scope import DEFAULTS
 
 SCHEMA = """
@@ -33,6 +34,18 @@ CREATE TABLE IF NOT EXISTS services(
  PRIMARY KEY(ip,kind,port));
 CREATE TABLE IF NOT EXISTS service_observations(
  run INTEGER, ip TEXT, kind TEXT, port INTEGER, state TEXT, checked INTEGER, PRIMARY KEY(run,ip,kind,port));
+-- v0.2.x only recognizes four service keys. Keep extended checks out of its queries on rollback.
+CREATE TABLE IF NOT EXISTS extra_services(
+ ip TEXT, kind TEXT, port INTEGER, state TEXT, checked INTEGER, first INTEGER, last INTEGER,
+ PRIMARY KEY(ip,kind,port));
+CREATE TABLE IF NOT EXISTS extra_service_observations(
+ run INTEGER, ip TEXT, kind TEXT, port INTEGER, state TEXT, checked INTEGER, PRIMARY KEY(run,ip,kind,port));
+CREATE VIEW IF NOT EXISTS all_services AS
+ SELECT * FROM services UNION ALL SELECT * FROM extra_services;
+CREATE VIEW IF NOT EXISTS all_service_observations AS
+ SELECT * FROM service_observations UNION ALL SELECT * FROM extra_service_observations;
+CREATE TABLE IF NOT EXISTS pings(
+ ip TEXT PRIMARY KEY, state TEXT NOT NULL, latency REAL, checked INTEGER NOT NULL, last INTEGER);
 CREATE TABLE IF NOT EXISTS dns_snapshots(
  id INTEGER PRIMARY KEY, node TEXT, address TEXT, ts INTEGER, records TEXT, reason TEXT);
 """
@@ -52,17 +65,41 @@ def get(db, key, default=None):
 
 
 def put(db, key, value):
+    # An older launcher must never treat a sub-minute interval as a zero-delay schedule.
+    if key == "settings" and (value.get("interval") == 0 or value.get("schedule_mode") == "calendar"):
+        value = dict(
+            value,
+            extended_schedule={
+                "scheduled": value.get("scheduled", True),
+                "interval": value.get("interval", 60),
+            },
+            scheduled=False,
+            interval=max(value.get("interval", 60), 1),
+        )
     db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", (key, json.dumps(value)))
 
 
 def settings(db):
-    return {**DEFAULTS, **get(db, "settings", {})}
+    cfg = {**DEFAULTS, **get(db, "settings", {})}
+    cfg.update(cfg.pop("extended_schedule", {}))
+    cfg["service_checks"] = catalog.configured(cfg)
+    return cfg
 
 
 def clear_inventory(db):
     """Caller holds a write transaction and has excluded concurrent scans and syncs."""
     db.execute("PRAGMA secure_delete=ON")
-    for table in ("observations", "service_observations", "events", "runs", "sites", "services"):
+    for table in (
+        "observations",
+        "service_observations",
+        "extra_service_observations",
+        "events",
+        "runs",
+        "sites",
+        "services",
+        "extra_services",
+        "pings",
+    ):
         db.execute(f"DELETE FROM {table}")
     # Keep the saved interval and allow a full interval before the next scheduled scan.
     put(db, "last_full", now())
@@ -97,6 +134,10 @@ class Store:
             for column, kind in (("landing_code", "INTEGER"), ("landing_mime", "TEXT")):
                 if column not in present:
                     db.execute(f"ALTER TABLE sites ADD COLUMN {column} {kind}")
+            run_fields = {row["name"] for row in db.execute("PRAGMA table_info(runs)")}
+            for column in ("pings", "replies", "ping_errors"):
+                if column not in run_fields:
+                    db.execute(f"ALTER TABLE runs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
             db.execute("UPDATE runs SET state='interrupted',ended=? WHERE state='running'", (now(),))
 
     @contextmanager

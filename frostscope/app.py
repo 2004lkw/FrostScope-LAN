@@ -11,7 +11,7 @@ from datetime import timedelta
 from flask import Flask, abort, jsonify, request, send_from_directory, session
 from werkzeug.exceptions import HTTPException
 
-from . import VERSION, pihole, scope, services, transfer
+from . import VERSION, catalog, pihole, reachability, scope, services, timing, transfer
 from .access import Access
 from .jobs import Jobs
 from .store import Store, clear_inventory, clear_once, directory, event, get, now, put, rows, settings
@@ -131,10 +131,13 @@ def create(directory_path=None, password=None, scheduler=False):
         with store.open() as db:
             cfg = settings(db)
             sites = directory(db)
+            addresses = scope.ips(cfg["ranges"])
             for s in sites:
                 s["has_preview"] = bool(s.pop("preview"))
             return jsonify(
                 settings=cfg,
+                serviceCatalog=catalog.options(db, cfg),
+                exportFields=transfer.REPORT_FIELDS,
                 passwordSource=access.source,
                 updates=updates.status(db),
                 version=VERSION,
@@ -149,7 +152,11 @@ def create(directory_path=None, password=None, scheduler=False):
                                   ORDER BY e.id DESC LIMIT 250""",
                 ),
                 pluginBusy=plugin.lock.locked(),
-                addresses=len(scope.ips(cfg["ranges"])),
+                addresses=len(addresses),
+                subnets=sorted(
+                    {ip.rsplit(".", 1)[0] for ip in addresses},
+                    key=lambda s: tuple(map(int, s.split("."))),
+                ),
                 portCount=len(scope.ports(cfg["ports"])),
             )
 
@@ -165,6 +172,16 @@ def create(directory_path=None, password=None, scheduler=False):
     def list_services():
         return jsonify(service_results())
 
+    @app.get("/api/network")
+    def network_map():
+        with store.open() as db:
+            return jsonify(reachability.network(db))
+
+    @app.post("/api/services/verify")
+    def verify_service():
+        data = body()
+        return jsonify(catalog.verify(data.get("name"), data.get("port")))
+
     @app.get("/api/services/export.<fmt>")
     def export_services(fmt):
         return transfer.service_file(service_results()["items"], fmt)
@@ -177,7 +194,7 @@ def create(directory_path=None, password=None, scheduler=False):
             return jsonify(
                 rows(
                     db,
-                    "SELECT ip,kind,port,state FROM service_observations WHERE run=? ORDER BY ip,kind",
+                    "SELECT ip,kind,port,state FROM all_service_observations WHERE run=? ORDER BY ip,kind",
                     (rid,),
                 )
             )
@@ -257,7 +274,7 @@ def create(directory_path=None, password=None, scheduler=False):
         incoming = body()
         with jobs.lock, store.open(True) as db:
             old = settings(db)
-            cfg = scope.validate({**old, **incoming})
+            cfg = scope.validate(catalog.merge(old, incoming))
             if plugin.lock.locked() and not cfg["pihole"]:
                 raise ValueError("Wait for Pi-hole Sync to finish.")
             if jobs.active and any(
@@ -271,6 +288,8 @@ def create(directory_path=None, password=None, scheduler=False):
                     "previews",
                     "services",
                     "service_devices",
+                    "service_checks",
+                    "ping",
                     "telnet",
                     "ssh",
                     "rdp",
@@ -280,6 +299,16 @@ def create(directory_path=None, password=None, scheduler=False):
                 raise ValueError("Finish or stop the current scan before changing its scope.")
             if not cfg["previews"]:
                 db.execute("UPDATE sites SET preview=''")
+            if (
+                cfg["scheduled"]
+                and cfg["schedule_mode"] == "calendar"
+                and (
+                    not old["scheduled"]
+                    or not get(db, "calendar_next")
+                    or any(cfg[k] != old[k] for k in timing.CALENDAR_FIELDS)
+                )
+            ):
+                put(db, "calendar_next", timing.calendar_after(cfg, now()))
             put(db, "settings", cfg)
             put(db, "ready", True)
             jobs.deny = scope.blocked(cfg["exclude"])
@@ -318,10 +347,28 @@ def create(directory_path=None, password=None, scheduler=False):
     @app.post("/api/export")
     def export():
         data = body()
-        ids = set(data["ids"])
+        report = data.get("report", "websites")
+        fmt, columns = data.get("format", "csv"), data.get("columns")
         with store.open() as db:
-            selected = [s for s in directory(db) if s["id"] in ids]
-        return transfer.export(selected, data["format"])
+            if report == "network":
+                return transfer.network_file(reachability.network(db), fmt, columns, data.get("subnet"))
+            if report == "services":
+                if not settings(db)["services"]:
+                    abort(404)
+                selected = services.results(
+                    db, data.get("kind", "all"), data.get("availability", "all")
+                )["items"]
+                return transfer.service_file(selected, fmt, columns)
+            if report != "websites":
+                return transfer.history_file(db, report, fmt, columns)
+            selected = directory(db)
+            ids = data.get("ids")
+            if ids is not None:
+                if not isinstance(ids, list) or not all(type(i) is int for i in ids):
+                    raise ValueError("Select a valid set of website rows.")
+                wanted = set(ids)
+                selected = [s for s in selected if s["id"] in wanted]
+        return transfer.export(selected, fmt, columns)
 
     @app.post("/api/import")
     def upload():

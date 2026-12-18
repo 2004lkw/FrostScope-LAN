@@ -206,7 +206,11 @@ class Directory(unittest.TestCase):
             async def fake(ip, kind, port, timeout):
                 return "unknown" if kind == "snmp" else state
 
-            with patch.object(services, "check", fake), patch.object(probe, "check") as web:
+            with (
+                patch.object(services, "check", fake),
+                patch.object(probe, "check") as web,
+                patch("frostscope.reachability.ping", return_value=("silent", None)),
+            ):
                 run = self.client.post("/api/scan", json=dict(mode="services")).json["id"]
                 self.app.extensions["jobs"].worker.join(4)
                 web.assert_not_called()

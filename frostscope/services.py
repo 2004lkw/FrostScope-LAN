@@ -5,10 +5,9 @@ import secrets
 import socket
 from ipaddress import IPv4Address
 
-from . import scope
+from . import catalog, scope
 from .store import event, now, rows, settings
 
-PROTOCOLS = {"ssh": "SSH", "telnet": "Telnet", "rdp": "RDP", "snmp": "SNMPv3"}
 POSITIVE = {"open", "responded"}
 
 
@@ -23,25 +22,28 @@ def plan(db, cfg):
     if not cfg["services"]:
         return []
     deny = scope.blocked(cfg["exclude"])
+    checks = catalog.enabled(cfg)
     return [
-        (ip, kind, cfg[kind])
+        (ip, kind, port)
         for ip in devices(db, cfg)
-        for kind in PROTOCOLS
-        if cfg[kind] and (ip, None) not in deny and (ip, cfg[kind]) not in deny
+        for kind, port in checks.items()
+        if (ip, None) not in deny and (ip, port) not in deny
     ]
 
 
 def results(db, kind="all", availability="all"):
     """The selected protocol scopes every count. Availability selects the displayed rows."""
     counts = dict(reachable=0, seen=0, closed=0, unknown=0, never=0, all=0)
-    if (kind != "all" and kind not in PROTOCOLS) or availability not in counts:
-        raise ValueError("Choose a valid service and availability filter.")
     cfg = settings(db)
+    if (
+        kind != "all" and kind not in {x["kind"] for x in catalog.options(db, cfg)}
+    ) or availability not in counts:
+        raise ValueError("Choose a valid service and availability filter.")
     active = set(plan(db, cfg))
     denied = scope.blocked(cfg["exclude"])
     checked = set()
     selected = []
-    for item in rows(db, "SELECT * FROM services ORDER BY last DESC,ip,kind"):
+    for item in rows(db, "SELECT * FROM all_services ORDER BY last DESC,ip,kind"):
         if kind != "all" and kind != item["kind"]:
             continue
         ip, port = item["ip"], item["port"]
@@ -58,8 +60,8 @@ def results(db, kind="all", availability="all"):
         for match in matches:
             counts[match] += 1
         if availability in matches:
-            item["protocol"] = PROTOCOLS[item["kind"]]
-            item["transport"] = "UDP" if item["kind"] == "snmp" else "TCP"
+            item["protocol"] = catalog.label(item["kind"])
+            item["transport"] = catalog.transport(item["kind"])
             selected.append(item)
     return dict(
         devices=len(devices(db, cfg)) if kind == "all" else len(checked),
@@ -151,17 +153,20 @@ async def check(ip, kind, port, timeout):
 
 def save(db, run, item, result):
     stamp = now()
-    previous = db.execute(
-        "SELECT state,last FROM services WHERE ip=? AND kind=? AND port=?", item
-    ).fetchone()
     ip, kind, port = item
+    prefix = "" if kind in catalog.LEGACY else "extra_"
+    previous = db.execute(
+        f"SELECT state,last FROM {prefix}services WHERE ip=? AND kind=? AND port=?", item
+    ).fetchone()
     seen = stamp if result in POSITIVE else None
     db.execute(
-        """INSERT INTO services(ip,kind,port,state,checked,first,last) VALUES(?,?,?,?,?,?,?)
+        f"""INSERT INTO {prefix}services(ip,kind,port,state,checked,first,last) VALUES(?,?,?,?,?,?,?)
         ON CONFLICT(ip,kind,port) DO UPDATE SET state=excluded.state, checked=excluded.checked,
-        first=coalesce(services.first,excluded.first),last=coalesce(excluded.last,services.last)""",
+        first=coalesce({prefix}services.first,excluded.first),last=coalesce(excluded.last,{prefix}services.last)""",
         (*item, result, stamp, seen, seen),
     )
-    db.execute("INSERT INTO service_observations VALUES(?,?,?,?,?,?)", (run, *item, result, stamp))
+    db.execute(
+        f"INSERT INTO {prefix}service_observations VALUES(?,?,?,?,?,?)", (run, *item, result, stamp)
+    )
     if (previous is None or previous["state"] != result) and (seen or (previous and previous["last"])):
-        event(db, None, PROTOCOLS[kind] + " · " + result, f"{ip}:{port}")
+        event(db, None, catalog.label(kind) + " · " + result, f"{ip}:{port}")

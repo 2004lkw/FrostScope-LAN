@@ -1,6 +1,6 @@
 services:
   frostscope:
-    image: ghcr.io/2004lkw/frostscope-lan:0.2.1
+    image: ghcr.io/2004lkw/frostscope-lan:0.3.0
     restart: unless-stopped
     ports:
       - "${FROSTSCOPE_LAN_IP:?Set FROSTSCOPE_LAN_IP to the Docker host LAN address}:${FROSTSCOPE_PORT:-4443}:8720"
