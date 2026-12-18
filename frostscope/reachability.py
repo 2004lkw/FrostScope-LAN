@@ -21,7 +21,9 @@ async def ping(ip, timeout):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP) as sock:
             sock.setblocking(False)
             async with asyncio.timeout(timeout):
-                await loop.sock_connect(sock, (ip, 0))
+                # IPs are numeric IPv4. asyncio's resolver can reject IPPROTO_ICMP
+                # before it even attempts to connect the datagram socket.
+                sock.connect((ip, 0))
                 start = loop.time()
                 await loop.sock_sendall(sock, b"\x08\x00\x00\x00\x00\x00" + token)
                 while True:
