@@ -104,6 +104,24 @@ class MapTests(unittest.TestCase):
         self.assertEqual(self.run_job(mode="full"), [])
         self.assertEqual(self.network()["192.168.51.3"]["status"], "Unknown")
 
+    def test_old_runs_recover_separate_service_counts_and_export(self):
+        with self.store.open(True) as db:
+            db.execute("INSERT INTO runs(id,hits,mode,state) VALUES (8,2,'full','completed')")
+            db.execute("INSERT INTO runs(id,mode,state) VALUES (9,'services','completed')")
+            services.save(db, 8, ("192.168.51.3", "rdp", 3389), "open")
+            services.save(db, 8, ("192.168.51.3", "snmp", 161), "unknown")
+            services.save(db, 8, ("192.168.51.4", "snmp", 161), "responded")
+            services.save(db, 9, ("192.168.51.4", "ldap", 389), "closed")
+        for _ in range(2):
+            store.Store(self.store.path.parent)
+            second, first = self.client.get("/api/state").json["runs"]
+            self.assertEqual((first["service_hits"], first["service_checks"]), (2, 3))
+            self.assertEqual((second["service_hits"], second["service_checks"]), (0, 1))
+        columns = ["Web responses", "Service checks", "Service responses", "Ping replies"]
+        report = self.post("export", report="runs", columns=columns)
+        results = list(csv.reader(io.StringIO(report.data.decode("utf-8-sig"))))
+        self.assertEqual(results, [columns, ["0", "1", "0", "0"], ["2", "3", "2", "0"]])
+
 
 class PingTests(unittest.IsolatedAsyncioTestCase):
     async def test_permission_denied_is_not_silence(self):

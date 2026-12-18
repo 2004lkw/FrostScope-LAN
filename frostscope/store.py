@@ -135,9 +135,19 @@ class Store:
                 if column not in present:
                     db.execute(f"ALTER TABLE sites ADD COLUMN {column} {kind}")
             run_fields = {row["name"] for row in db.execute("PRAGMA table_info(runs)")}
-            for column in ("pings", "replies", "ping_errors"):
+            for column in ("pings", "replies", "ping_errors", "service_hits"):
                 if column not in run_fields:
                     db.execute(f"ALTER TABLE runs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+            if "service_checks" not in run_fields:
+                db.execute("ALTER TABLE runs ADD COLUMN service_checks INTEGER")
+            # Earlier releases, including runs made after a rollback, leave this
+            # field NULL. Recover their counts once instead of on every poll.
+            db.execute(
+                """UPDATE runs SET (service_checks,service_hits) = (
+                    SELECT count(*),count(*) FILTER (WHERE state IN ('open','responded'))
+                    FROM all_service_observations WHERE run=runs.id
+                ) WHERE service_checks IS NULL"""
+            )
             db.execute("UPDATE runs SET state='interrupted',ended=? WHERE state='running'", (now(),))
 
     @contextmanager

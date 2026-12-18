@@ -100,8 +100,11 @@ function showDialog(title,contents){
   d.showModal();
 }
 function sidebar(){
-  const links=[...(db.settings.homepage?[["home","Home"]]:[]),["sites","Websites"],["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["scan","Targeted scan"],...(db.settings.services?[["services","Services"]]:[]),...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[])];
-  const nav=([k,t])=>`<a href="#${k}" class="${page===k?"sel":""}">${icon(k)}${t}${k==="sites"?`<small>${db.sites.filter(s=>s.state==="online"&&!s.excluded).length}</small>`:""}</a>`;
+  const links=[...(db.settings.homepage?[["home","Home"]]:[]),["sites","Websites"],
+    ...(db.settings.services?[["services","Services","Ports on known devices"]]:[]),
+    ["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],
+    ["scan","Targeted scan"],...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[])];
+  const nav=([k,t,hint])=>`<a href="#${k}" class="${page===k?"sel":""}">${icon(k)}${hint?`<span>${t}<span class="navHint">${hint}</span></span>`:t}${k==="sites"?`<small>${db.sites.filter(s=>s.state==="online"&&!s.excluded).length}</small>`:""}</a>`;
   $("#sidebar").innerHTML=`<div class="brand"><img src="/assets/mark.svg" alt="">FrostScope</div><nav>
   <h4>Workspace</h4>${links.map(v=>(v[0]==="scan"?"<h4>Tools</h4>":"")+nav(v)).join("")}
   </nav><div class="sidefoot">${nav(["settings","Settings"])}<button data-do="logout">${icon("logout")}Sign out</button>
@@ -110,18 +113,42 @@ function sidebar(){
   $("#bar").innerHTML=`${btn("menu","Menu","menu","only quiet mobile")}<div class="crumb">${icon("dns",17)} <span>Home network</span></div>
    <div class="right"><span class="schedule"><i class="${db.active?"blue":""}"></i>${esc(next)}</span>${db.active?btn("stop","Stop scan","stop","danger"):btn("start","Scan now","scan","primary")}</div>`;
 }
+function responseCounts(r,details=false){
+  const counts=[];
+  const count=(n,one,many=one+"s")=>`${num(n)} ${n===1?one:many}`;
+  if(r.mode!=="services"){
+    counts.push(count(r.hits,"web response"));
+    if(details)counts.push(count(r.added,"new website"));
+  }
+  if(r.service_checks||r.mode==="services"){
+    counts.push(count(r.service_hits,"service response"));
+    if(details)counts.push(count(r.service_checks,"service check"));
+  }
+  if(r.pings){
+    const replies=count(r.replies,"ping reply","ping replies");
+    counts.push(details?`${replies} from ${count(r.pings,"check")}`:replies);
+    if(r.ping_errors)counts.push(`Ping unavailable for ${count(r.ping_errors,"address","addresses")}`);
+  }
+  return counts.join(" · ");
+}
+function scanProgress(){
+  const r=db.active&&db.runs.find(run=>run.id===db.active);
+  if(!r)return "";
+  return `<div class="progress"><span>Scanning ${num(r.done)} of ${num(r.total)} ${r.total===1?"check":"checks"}</span>
+    <progress aria-label="Scan progress" max="${r.total||1}" value="${r.done}"></progress>
+    <span class="responses">${responseCounts(r)}</span></div>`;
+}
 function directoryView(home){
   const online=db.sites.filter(s=>s.state==="online"&&!s.excluded);
   const down=db.sites.filter(s=>["offline","missing"].includes(stateOf(s)));
   const fresh=db.sites.filter(s=>s.first*1000>Date.now()-86400000);
-  const latest=db.runs[0];
   const metrics=[[online.length,"Online","online"],[down.length,"Missed or offline","unavailable"],[fresh.length,"New in 24h","new"],[db.sites.length,"All-time seen",""]];
   const header=home?`<section class="hero">
    <div class="eyebrow">${new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</div>
    <h1>Network overview</h1><p>${num(db.addresses)} addresses &nbsp; · &nbsp; ${db.portCount} ports &nbsp; · &nbsp; ${esc(scheduleLabel(db.settings))}</p>
    <div class="stats">${metrics.map(([n,t,k])=>`<button data-do="metric" data-id="${k}"><strong>${num(n)}</strong>${t}</button>`).join("")}</div>
    </section>`:heading(page==="history"?"All-time seen":"Websites",page==="history"?"Every recorded service, including excluded and offline addresses.":"Your combined web directory. Error responses are included.",btn("target","Targeted scan","scan"));
-  const progress=db.active&&latest?`<div class="progress"><span>Scanning ${num(latest.done)} of ${num(latest.total)} · ${latest.hits} websites</span><progress max="${latest.total||1}" value="${latest.done}"></progress></div>`:"";
+  const progress=scanProgress();
   const favs=home?db.sites.filter(s=>s.favorite):[];
   const favBlock=home?`<section><div class="section"><h2>${icon("star")} Favorites</h2><small>${favs.length?"Drag tiles to reorder":"Star a website to pin it here"}</small></div>
    ${favs.length?`<div class="cards" id="favorites">${favs.map(s=>card(s,true)).join("")}</div>`:""}</section>`:"";
@@ -308,7 +335,7 @@ async function servicesView(){
   const noMatches=!counts.all?empty(`No ${serviceType==="all"?"service":name} checks yet`,"Run Check services or review the ports and devices in Settings."):
     serviceState==="reachable"?empty("No responding ports","Choose All results to review past checks, including closed and unknown ports."):
     empty("No matching checks","Change the availability filter to see other results.");
-  return heading("Services",summary,db.active?`<span class="pill">Scan in progress</span>`:btn("service-scan","Check services","sync","primary"))+
+  return heading("Services",summary,db.active?"":btn("service-scan","Check services","sync","primary"))+scanProgress()+
     `<section class="panel"><h2>Availability</h2><p>${esc(note)}</p>
       <div class="row wrap">${select("serviceType","Service",serviceNames,serviceType)}
       ${select("serviceState","Availability",options,serviceState)}
@@ -361,9 +388,9 @@ function targeted(){
   <a href="#settings">Edit scope ${icon("arrow")}</a></div></div>`;
 }
 function runs(){
-  return heading("Scan history","Completed, interrupted and scheduled checks.")+
-  (db.runs.length?`<div class="tablebox"><table><thead><tr><th>Scan</th><th>Status</th><th>Checked</th><th>Websites</th><th>Ping replies</th><th>New</th><th>Duration</th><th></th></tr></thead><tbody>
-  ${db.runs.map(r=>`<tr><td><b class="capitalize">${esc(r.mode)}</b> #${r.id}<small>${date(r.started)}</small></td><td>${esc(r.state)}</td><td>${num(r.done)} / ${num(r.total)}</td><td>${num(r.hits)}</td><td>${r.pings?`${num(r.replies)} / ${num(r.pings)}`:"—"}</td><td>${r.added}</td><td>${Math.round((r.ended||Date.now()/1000)-r.started)}s</td><td>${btn("run","Results","detail","",r.id)}</td></tr>`).join("")}</tbody></table></div>`:empty("No scans yet","Run a scan or review the schedule in Settings."));
+  return heading("Scan history","Completed, interrupted and scheduled checks.")+scanProgress()+
+  (db.runs.length?`<div class="tablebox"><table><thead><tr><th>Scan</th><th>Status</th><th>Checks</th><th>Web responses</th><th>Service responses</th><th>Ping replies</th><th>New sites</th><th>Duration</th><th></th></tr></thead><tbody>
+  ${db.runs.map(r=>`<tr><td><b class="capitalize">${esc(r.mode)}</b> #${r.id}<small>${date(r.started)}</small></td><td>${esc(r.state)}</td><td>${num(r.done)} / ${num(r.total)}</td><td>${r.mode==="services"?"—":num(r.hits)}</td><td>${r.service_checks?`${num(r.service_hits)} / ${num(r.service_checks)}`:"—"}</td><td>${r.pings?`${num(r.replies)} / ${num(r.pings)}`:"—"}</td><td>${r.mode==="services"?"—":num(r.added)}</td><td>${Math.round((r.ended||Date.now()/1000)-r.started)}s</td><td>${btn("run","Results","detail","",r.id)}</td></tr>`).join("")}</tbody></table></div>`:empty("No scans yet","Run a scan or review the schedule in Settings."));
 }
 function downloads(id){
   return `<a href="/api/pihole/${id}.csv" download>CSV</a> · <a href="/api/pihole/${id}.json" download>JSON</a>`;
@@ -488,7 +515,7 @@ async function action(b){
       const list=await api("runs/"+id);
       const checks=db.settings.services?await api("runs/"+id+"/services"):[];
       showDialog(`Scan #${r.id}`,`<p>${date(r.started)} · ${r.state}</p><pre>${esc(r.ranges)}\n${esc(r.ports)}</pre>
-        <p>${r.hits} web responses · ${r.added} new websites · ${checks.length} service checks${r.pings?` · ${num(r.replies)} of ${num(r.pings)} pings replied${r.ping_errors?` (${num(r.ping_errors)} unavailable)`:""}`:""}</p>${checks.map(x=>`<div class="event"><b>${esc(x.ip)}:${x.port} · ${esc(db.serviceCatalog.find(s=>s.kind===x.kind)?.name||x.kind)} check</b>${esc(checkLabel(x.state))}</div>`).join("")}${list.map(v=>`<div class="event"><a href="#site/${v.site}" data-do="close">${esc(addressOf(v))}</a>${v.code||esc(v.state)}</div>`).join("")}`);
+        <p>${responseCounts(r,true)}</p>${checks.map(x=>`<div class="event"><b>${esc(x.ip)}:${x.port} · ${esc(db.serviceCatalog.find(s=>s.kind===x.kind)?.name||x.kind)} check</b>${esc(checkLabel(x.state))}</div>`).join("")}${list.map(v=>`<div class="event"><a href="#site/${v.site}" data-do="close">${esc(addressOf(v))}</a>${v.code||esc(v.state)}</div>`).join("")}`);
       break;
     }
     case "sync":case "refresh":await api("pihole",{action:op});await reload();break;

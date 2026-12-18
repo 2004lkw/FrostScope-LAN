@@ -97,7 +97,7 @@ async function networkView() {
   hosts = new Map(data.map(h=>[h.ip,h]));
   if (!db.subnets.includes(mapSubnet)) mapSubnet="all";
   return heading("Network map","Each square is one IP, from .0 to .255. Split colors show multiple responses.",
-    btn("export-network","Export","download")) +
+    btn("export-network","Export","download")) + scanProgress() +
     `<div id="mapContent">${networkSummary()}${networkCards()}</div>
       <p class="mapNote">Black squares had no ping reply and no positive web or service check. An address can still be in use.</p>`;
 }

@@ -82,8 +82,8 @@ class Jobs:
                 pairs.sort(key=lambda p: p not in known)
                 cfg["_ping_ips"] = list(dict.fromkeys(t[0] for t in targets)) if cfg["ping"] else []
                 run = db.execute(
-                    """INSERT INTO runs(mode,started,state,ranges,ports,total)
-                                  VALUES(?,?,'running',?,?,?)""",
+                    """INSERT INTO runs(mode,started,state,ranges,ports,total,service_checks)
+                                  VALUES(?,?,'running',?,?,?,0)""",
                     (mode, now(), plan["ranges"], plan["ports"], len(pairs) + len(cfg["_ping_ips"])),
                 ).lastrowid
                 if mode in ("scheduled", "full"):
@@ -131,10 +131,17 @@ class Jobs:
                 *(services.check(*x, cfg["timeout"] / 1000) for x in selected)
             )
             with self.store.open(True) as db:
+                checks = hits = 0
                 for item, result in zip(selected, results):
                     if not cfg["_blocked"]((item[0], item[2])):
                         services.save(db, run, item, result)
-                db.execute("UPDATE runs SET done=done+? WHERE id=?", (len(batch), run))
+                        checks += 1
+                        hits += result in services.POSITIVE
+                db.execute(
+                    """UPDATE runs SET done=done+?,service_checks=service_checks+?,
+                    service_hits=service_hits+? WHERE id=?""",
+                    (len(batch), checks, hits, run),
+                )
             await asyncio.sleep(len(batch) / 32)
 
     async def _pings(self, run, cfg):

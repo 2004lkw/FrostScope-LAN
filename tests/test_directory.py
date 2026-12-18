@@ -214,6 +214,11 @@ class Directory(unittest.TestCase):
                 run = self.client.post("/api/scan", json=dict(mode="services")).json["id"]
                 self.app.extensions["jobs"].worker.join(4)
                 web.assert_not_called()
+                summary = self.client.get("/api/state").json["runs"][0]
+                self.assertEqual(summary["service_checks"], 5)
+                self.assertEqual(summary["service_hits"], 3 if state == "open" else 0)
+                self.assertEqual((summary["hits"], summary["replies"]), (0, 0))
+                self.assertEqual((summary["done"], summary["total"]), (7, 7))
         data = self.client.get("/api/services").json
         self.assertEqual((data["devices"], len(data["items"])), (2, 5))
         self.assertEqual(len(self.client.get(f"/api/runs/{run}/services").json), 5)
