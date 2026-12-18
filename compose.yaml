@@ -3,11 +3,10 @@ services:
     image: ghcr.io/2004lkw/frostscope-lan:0.2.1
     restart: unless-stopped
     ports:
-      - "${FROSTSCOPE_LAN_IP:?Set FROSTSCOPE_LAN_IP to the Docker host LAN address}:${FROSTSCOPE_PORT:-8720}:8720"
+      - "${FROSTSCOPE_LAN_IP:?Set FROSTSCOPE_LAN_IP to the Docker host LAN address}:${FROSTSCOPE_PORT:-4443}:8720"
     volumes:
       - frostscope-data:/data
     environment:
-      FROSTSCOPE_PASSWORD: "${FROSTSCOPE_PASSWORD:?Set a unique passphrase of 12 or more characters}"
       PIHOLE_1_NAME: "${PIHOLE_1_NAME:-}"
       PIHOLE_1_URL: "${PIHOLE_1_URL:-}"
       PIHOLE_1_PASSWORD: "${PIHOLE_1_PASSWORD:-}"

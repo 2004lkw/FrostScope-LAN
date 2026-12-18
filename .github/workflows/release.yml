@@ -40,7 +40,7 @@ jobs:
             docker buildx build --platform "linux/$arch" -t "$img" --output "type=docker,dest=FrostScope-$arch.tar" .
             gzip -1 "FrostScope-$arch.tar"
             docker load -i "FrostScope-$arch.tar.gz"
-            docker run --rm --platform "linux/$arch" -e FROSTSCOPE_PASSWORD=ci-only-loopback-smoke "$img" python -c 'from frostscope.app import create; assert create().test_client().get("/").status_code==200'
+            docker run --rm --platform "linux/$arch" "$img" python -c 'import secrets; from frostscope.app import create; assert create(password=secrets.token_urlsafe()).test_client().get("/").status_code==200'
           done
           docker buildx build --platform linux/amd64,linux/arm64 -t "$img" --push .
           sha256sum *.tar.gz *.fsu compose.yaml portainer-offline.yaml > SHA256SUMS

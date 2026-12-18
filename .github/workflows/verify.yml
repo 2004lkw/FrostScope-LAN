@@ -21,11 +21,11 @@ jobs:
       - name: Smoke test the Compose stack
         env:
           FROSTSCOPE_LAN_IP: 127.0.0.1
-          FROSTSCOPE_PASSWORD: ci-only-loopback-smoke
         run: |
           docker build -t ghcr.io/2004lkw/frostscope-lan:0.2.1 .
           docker compose -f portainer-offline.yaml up -d --wait --wait-timeout 70
-          curl -fsS http://127.0.0.1:8720/api/session
+          curl -fsS http://127.0.0.1:4443/api/session | python -c 'import json,sys; assert json.load(sys.stdin)["setup"]'
+          docker compose -f portainer-offline.yaml exec -T frostscope python -c 'import os; assert "FROSTSCOPE_PASSWORD" not in os.environ'
           docker compose -f portainer-offline.yaml down
       - name: Check DNS merge with two isolated Pi-hole servers
         run: |

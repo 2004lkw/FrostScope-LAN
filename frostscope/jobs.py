@@ -51,6 +51,10 @@ class Jobs:
             if self.active:
                 raise ValueError("Another scan is already running.")
             with self.store.open(True) as db:
+                if mode == "scheduled":
+                    due = self.next_run(db)
+                    if due is None or now() < due:
+                        return None
                 cfg = settings(db)
                 cfg["_services"] = cfg["services"] and mode != "targeted"
                 pairs = [] if mode == "services" else scope.plan(cfg, target)

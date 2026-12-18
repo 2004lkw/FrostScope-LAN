@@ -136,3 +136,7 @@ dialog::backdrop{background:#030910ba;backdrop-filter:blur(3px)}
 .customName span{color:var(--muted);font-weight:400}
 .customName a:hover span{color:var(--ice)}
 .customName a:focus span:after,.customName a:hover span:after{content:" Add name"}
+.clearInventory{margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}
+#inventoryReset p+p{margin-top:14px}
+#inventoryReset .danger{border-color:#924c58;background:#462737}
+#passwordChange p{margin-bottom:16px}

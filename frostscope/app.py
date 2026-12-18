@@ -1,5 +1,4 @@
 import csv
-import hmac
 import logging
 import os
 import secrets
@@ -13,8 +12,9 @@ from flask import Flask, abort, jsonify, request, send_from_directory, session
 from werkzeug.exceptions import HTTPException
 
 from . import VERSION, pihole, scope, services, transfer
+from .access import Access
 from .jobs import Jobs
-from .store import Store, directory, event, get, now, put, rows, settings
+from .store import Store, clear_inventory, clear_once, directory, event, get, now, put, rows, settings
 from .updates import Updates
 
 
@@ -28,14 +28,12 @@ def create(directory_path=None, password=None, scheduler=False):
         SESSION_COOKIE_SAMESITE="Strict",
         PERMANENT_SESSION_LIFETIME=timedelta(days=7),
     )
-    password = password or os.environ.get("FROSTSCOPE_PASSWORD")
-    if not password or len(password) < 12:
-        raise ValueError("Set FROSTSCOPE_PASSWORD to a unique passphrase of 12 or more characters.")
     store = Store(directory_path or os.getenv("FROSTSCOPE_DATA", "data"))
+    access = Access(store.path.parent, password)
     jobs = Jobs(store)
     plugin = pihole.Plugin(store)
     updates = Updates(store, jobs, plugin)
-    app.extensions.update(store=store, jobs=jobs, plugin=plugin, updates=updates)
+    app.extensions.update(store=store, jobs=jobs, plugin=plugin, updates=updates, access=access)
     failures = deque()
     auth_lock = threading.Lock()
 
@@ -85,23 +83,43 @@ def create(directory_path=None, password=None, scheduler=False):
 
     @app.get("/api/session")
     def auth():
-        return jsonify(ok=bool(session.get("ok")), version=VERSION)
+        return jsonify(ok=bool(session.get("ok")), version=VERSION, setup=access.code is not None)
 
-    @app.post("/api/login")
-    def login():
+    def authenticate(change=False):
+        data = body()
         with auth_lock:
             while failures and failures[0] < now() - 60:
                 failures.popleft()
             if len(failures) >= 12:
                 abort(429)
-            if not hmac.compare_digest(str(body().get("password", "")).encode(), password.encode()):
+            if access.code is not None:
+                if change:
+                    abort(401)
+                valid = access.setup(data.get("code"), data.get("password"))
+            else:
+                valid = access.verify(data.get("password"))
+            if not valid:
                 failures.append(now())
-                return jsonify(error="Incorrect passphrase."), 401
+                message = "Incorrect setup code." if access.code is not None else "Incorrect passphrase."
+                return jsonify(error=message), 400 if change else 401
+            if change:
+                if access.source == "file":
+                    raise ValueError("Change the mounted password file and restart FrostScope.")
+                access.save(data.get("newPassword"))
+                app.config["SECRET_KEY"] = secrets.token_bytes(40)
             failures.clear()
-        session.clear()
-        session.update(ok=True)
-        session.permanent = True
+            session.clear()
+            session.update(ok=True)
+            session.permanent = True
         return jsonify(ok=True)
+
+    @app.post("/api/login")
+    def login():
+        return authenticate()
+
+    @app.post("/api/passphrase")
+    def change_passphrase():
+        return authenticate(change=True)
 
     @app.post("/api/logout")
     def logout():
@@ -117,6 +135,7 @@ def create(directory_path=None, password=None, scheduler=False):
                 s["has_preview"] = bool(s.pop("preview"))
             return jsonify(
                 settings=cfg,
+                passwordSource=access.source,
                 updates=updates.status(db),
                 version=VERSION,
                 sites=sites,
@@ -306,10 +325,25 @@ def create(directory_path=None, password=None, scheduler=False):
 
     @app.post("/api/import")
     def upload():
-        if jobs.active:
-            raise ValueError("Wait until the current scan is finished.")
-        with store.open(True) as db:
-            return jsonify(added=transfer.ingest(db, request.files["csv"].read()))
+        data = request.files["csv"].read()
+        with jobs.lock:
+            if jobs.active or jobs.restarting:
+                raise ValueError("Wait until the current scan or update is finished.")
+            with store.open(True) as db:
+                return jsonify(added=transfer.ingest(db, data))
+
+    @app.post("/api/inventory/reset")
+    def reset_inventory():
+        if body().get("confirmation") != "CLEAR":
+            raise ValueError("Type CLEAR to confirm.")
+        with jobs.lock:
+            if jobs.active or plugin.lock.locked() or updates.lock.locked() or jobs.restarting:
+                raise ValueError(
+                    "Wait for scans, DNS operations and updates to finish before clearing data."
+                )
+            with store.open(True) as db:
+                clear_inventory(db)
+        return jsonify(ok=True)
 
     @app.get("/api/backup")
     def backup():
@@ -346,6 +380,9 @@ def create(directory_path=None, password=None, scheduler=False):
             return transfer.dns_file(snap, fmt)
 
     if scheduler:
+        request_id = os.getenv("FROSTSCOPE_CLEAR_INVENTORY_ONCE")
+        if request_id and clear_once(store, request_id):
+            print("Inventory and history cleared. Settings and DNS backups preserved.", flush=True)
         jobs.schedule()
         updates.schedule()
     return app

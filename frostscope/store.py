@@ -1,6 +1,7 @@
 """Small, transactional, persistent directory. Never store raw HTTP responses."""
 
 import json
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -56,6 +57,28 @@ def put(db, key, value):
 
 def settings(db):
     return {**DEFAULTS, **get(db, "settings", {})}
+
+
+def clear_inventory(db):
+    """Caller holds a write transaction and has excluded concurrent scans and syncs."""
+    db.execute("PRAGMA secure_delete=ON")
+    for table in ("observations", "service_observations", "events", "runs", "sites", "services"):
+        db.execute(f"DELETE FROM {table}")
+    # Keep the saved interval and allow a full interval before the next scheduled scan.
+    put(db, "last_full", now())
+
+
+def clear_once(store, request_id):
+    """Consume an explicit operator request exactly once, before the scheduler starts."""
+    if not re.fullmatch(r"CLEAR-[0-9a-f]{32}", request_id):
+        raise ValueError("Expected CLEAR- followed by a unique 32-character lowercase hex ID.")
+    marker = "inventory_reset/" + request_id
+    with store.open(True) as db:
+        if get(db, marker, False):
+            return False
+        clear_inventory(db)
+        put(db, marker, True)
+    return True
 
 
 def event(db, site, kind, message, ts=None):

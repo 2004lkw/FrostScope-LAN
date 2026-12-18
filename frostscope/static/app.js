@@ -43,8 +43,44 @@ function notice(text,bad=false){
   clearTimeout(toastTimer);$("#notice").hidden=false;$("#notice").className=bad?"bad":"";$("#notice").textContent=text;
   toastTimer=setTimeout(()=>$("#notice").hidden=true,bad?8000:3800);
 }
+function setupLogin(setup){
+  $("#login h2").textContent=setup?"Set up FrostScope":"Sign in to FrostScope";
+  $("#loginHelp").textContent=setup?"Find the one-time code in Portainer → Containers → FrostScope → Logs. It expires in 15 minutes. Restart the container for a new code.":"Use your dashboard passphrase.";
+  for(const id of ["#setupCode","#confirmSetup"]){
+    $(id).hidden=!setup;
+    $(id+" input").disabled=!setup;
+  }
+  $("#passwordLabel").textContent=setup?"New passphrase (12 or more characters)":"Passphrase";
+  $('#login input[name="password"]').autocomplete=setup?"new-password":"current-password";
+  $("#login button").textContent=setup?"Create passphrase":"Sign in";
+}
+function accessPanel(){
+  const source=db.passwordSource;
+  const help=source==="file"?"A mounted secret supplies the passphrase. Update the file and restart to rotate it.":
+    source==="legacy"?"Your salted passphrase hash is saved on the data volume. Remove FROSTSCOPE_PASSWORD from the stack YAML and Portainer environment, then redeploy with the same volume. Change your passphrase afterward.":
+    "Your salted passphrase hash is stored on the data volume, separate from the inventory database.";
+  return `<section class="panel"><h2>Dashboard sign-in</h2><p>${esc(help)}</p>
+    ${source==="file"?"":btn("change-password","Change passphrase","settings")}</section>`;
+}
+function passwordDialog(){
+  showDialog("Change passphrase",`<form id="passwordChange">
+    <label>Current passphrase<input type="password" name="password" autocomplete="current-password" required></label>
+    <label>New passphrase<input type="password" name="newPassword" minlength="12" autocomplete="new-password" required></label>
+    <label>Repeat new passphrase<input type="password" name="confirm" minlength="12" autocomplete="new-password" required></label>
+    <p>Use at least 12 characters. Other sessions will be signed out.</p>
+    <button class="primary">Save passphrase</button></form>`);
+}
+function resetDialog(){
+  showDialog("Clear inventory and history?",`<form id="inventoryReset">
+    <p>This permanently deletes all websites (${num(db.sites.length)}), custom names, favorites, notes, previews, service results, scan history and activity.</p>
+    <p>Settings, exclusions, sign-in and Pi-hole backups stay intact. Your Pi-hole servers are untouched.</p>
+    <p>${db.ready&&db.settings.scheduled?`The next scheduled scan starts in ${num(db.settings.interval)} minutes. `:""}<a href="/api/backup" download>Download a database backup first</a></p>
+    <label>Type CLEAR to confirm<input name="confirmation" pattern="CLEAR" autocomplete="off" required></label>
+    <div class="row wrap"><button class="danger">Permanently clear inventory</button>${btn("close","Cancel")}</div>
+    </form>`);
+}
 function lock(){
-  db=null;$("#app").hidden=true;$("#access").hidden=false;$("#modal").close();hidePreview();$("#login input").focus();
+  db=null;$("#app").hidden=true;$("#access").hidden=false;$("#modal").close();hidePreview();$("#login input:enabled").focus();
 }
 async function api(path,data,file=false){
   const headers={"X-FrostScope":"1"},params={headers};
@@ -323,7 +359,8 @@ function settingsView(){
   <section class="panel"><h2>Data</h2><p>Import your original scan or a FrostScope CSV as historical entries. Existing checks are preserved.</p>
   <label>Choose a report<input id="upload" type="file" accept=".csv"></label>
   <div class="row wrap">${btn("import","Import CSV","plus")}<a class="button" href="/api/backup" download>${icon("download")}Backup database</a></div>
-  </section></div></div>
+  <div class="clearInventory"><p>Start fresh while keeping settings, exclusions and DNS backups.</p>${btn("reset-inventory","Clear inventory and history","ban","danger")}</div>
+  </section>${accessPanel()}</div></div>
   <div class="savebar"><span>${db.ready?"Changes apply after saving.":"Saving completes initial setup."}</span><button class="primary">${icon("check")}Save settings</button></div></form>`;
 }
 
@@ -417,6 +454,8 @@ async function action(b){
     case "logout": await api("logout",{});lock();break;
     case "menu":document.body.classList.toggle("menuOpen");break;
     case "close":$("#modal").close();break;
+    case "change-password":passwordDialog();break;
+    case "reset-inventory":resetDialog();break;
     case "settings":await go("settings");break;
     case "update-check":await changeUpdate("check");break;
     case "update-install":case "update-rollback":{
@@ -463,6 +502,7 @@ function problem(err){
   if($("#modal").open)$("#modalError").textContent=err.message;
   else notice(err.message,true);
 }
+$("#modal").addEventListener("close",()=>$("#passwordChange")?.reset());
 document.addEventListener("click",async e=>{
   if(e.target.id==="shade"||e.target.closest("#sidebar a"))document.body.classList.remove("menuOpen");
   const b=e.target.closest("[data-do]");
@@ -486,7 +526,16 @@ document.addEventListener("submit",async e=>{
   asking=true;
   try{
     if(f.id==="login"){
-      await api("login",data);f.reset();$("#loginError").textContent="";await reload();
+      if(data.code!==undefined&&data.confirm!==data.password)throw new Error("The passphrases do not match.");
+      await api("login",{password:data.password,code:data.code});f.reset();setupLogin(false);$("#loginError").textContent="";await reload();
+    }else if(f.id==="passwordChange"){
+      if(data.newPassword!==data.confirm)throw new Error("The passphrases do not match.");
+      await api("passphrase",{password:data.password,newPassword:data.newPassword});
+      f.reset();$("#modal").close();notice("Passphrase changed");
+    }else if(f.id==="inventoryReset"){
+      await api("inventory/reset",{confirmation:data.confirmation});
+      f.reset();$("#modal").close();visible=[];filter=net=query=previous="";serviceState="reachable";serviceType="all";
+      await reload();notice("Inventory and history cleared. Settings and DNS backups kept.");
     }else if(f.id==="settings"){
       const changes={};
       for(const key of Object.keys(db.settings)){
@@ -541,7 +590,8 @@ setInterval(async()=>{
 },1000);
 (async()=>{
   try{
-    if((await api("session")).ok)await reload();
+    const state=await api("session");setupLogin(state.setup);
+    if(state.ok)await reload();
     else lock();
   }catch(err){lock();$("#loginError").textContent=err.message}
 })();

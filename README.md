@@ -11,20 +11,27 @@ Use a Docker Standalone host with routes to the private networks you want to che
 1. From [the latest release](https://github.com/2004lkw/FrostScope-LAN/releases/latest), download **portainer-offline.yaml** and the image archive matching the server. Choose **amd64** for 64-bit Intel or AMD and **arm64** for a 64-bit ARM host such as a Pi running 64-bit Linux. Keep the archive compressed.
 2. In [Portainer → Images → Import](https://docs.portainer.io/user/docker/images/import), upload the matching archive to the Docker environment that will run FrostScope.
 3. In [Stacks → Add stack](https://docs.portainer.io/user/docker/stacks/add), name the stack **frostscope**, select **Upload** and choose the YAML file. Leave image re-pulling off for this offline install.
-4. Under **Environment variables**, set the two required values below. Use the LAN address of the Docker host.
-5. Click **Deploy the stack** and open `http://YOUR-HOST-IP:8720`. Sign in with the passphrase from step 4.
+4. Under **Environment variables**, set **FROSTSCOPE_LAN_IP** to the LAN address of the Docker host.
+5. Click **Deploy the stack**. Find the one-time setup code under **Containers → FrostScope → Logs**. Open `http://YOUR-HOST-IP:4443`, enter that code and create a unique passphrase of at least 12 characters. Codes expire after 15 minutes. Restart the container for a new code if setup is still pending.
 
 | Variable | What to enter |
 | --- | --- |
 | `FROSTSCOPE_LAN_IP` | Docker host LAN address, for example `192.168.50.20` |
-| `FROSTSCOPE_PASSWORD` | A unique passphrase with at least 12 characters |
-| `FROSTSCOPE_PORT` | Optional dashboard port. Defaults to `8720` |
+| `FROSTSCOPE_PORT` | Optional HTTP host port. Defaults to `4443` |
 
 HTTP traffic includes your dashboard passphrase, session and directory data without transport encryption. Use a trusted private network or an encrypted VPN and a dedicated passphrase. Do not forward this port to the internet. Linked sites control their own certificates, access requirements and browser warnings.
 
 ### Registry and Compose alternative
 
-Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.2.1`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the two environment variables above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.2.1 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.2.1`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.2.1 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+
+### Dashboard sign-in and changing an existing port
+
+The default stack uses a salted scrypt hash in `/data/dashboard.scrypt`. Change it under **Settings → Dashboard sign-in**. This file stays outside the database and its exports. Protect the persistent volume and container logs. An optional [Docker secret](https://docs.docker.com/compose/how-tos/use-secrets/) can supply the initial or replacement passphrase. Grant the service read access to the secret and set `FROSTSCOPE_PASSWORD_FILE` in its environment to the mounted file path. The file must be readable by UID 10001. Restart to apply file changes. Use one password source at a time.
+
+Existing installations can install the signed app update first. Starting v0.2.1 with the old `FROSTSCOPE_PASSWORD` automatically saves the hash once. Verify it under **Settings → Dashboard sign-in**, then remove the variable from both the stack YAML and Portainer environment. The saved hash takes precedence over the legacy value. Redeploy with the same volume and rotate the passphrase, since previous stack versions may retain the old one. A rollback to v0.2.0 needs its original password environment variable.
+
+An application update cannot change Docker port publishing. Set `FROSTSCOPE_PORT` to the desired host port in the existing stack, or change the host side of the port mapping. Keep the internal port at 8720. Use HTTP on the new port unless you have set up TLS separately.
 
 ## First run
 
@@ -84,6 +91,12 @@ Use HTTPS with verified certificates or a verified per-server fingerprint wherev
 
 **Settings → Backup database** downloads the SQLite directory including history, previews, notes, preferences and saved DNS records. Keep backups and exports private. Container environment variables, including passwords, need their own backup.
 
+### Clear inventory and history
+
+In **Settings → Data**, choose **Clear inventory and history** and type `CLEAR`. This permanently removes websites, custom names, notes, favorites, previews, service results, scan runs and activity. It keeps your configuration, exclusions, dashboard sign-in and DNS snapshots. Active operations must finish first. A scheduled scan waits one full interval after a reset. Save a database backup first if you need a copy.
+
+For a one-time administrator reset on redeployment, the optional container environment variable `FROSTSCOPE_CLEAR_INVENTORY_ONCE` accepts `CLEAR-` followed by a unique 32-character lowercase hex ID. This is destructive on startup. It is absent from standard stacks. A marker in the database prevents the same ID from clearing the same database twice. Remove the variable after use and before restoring an older backup.
+
 ### First upgrade from 0.1.0
 
 Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.2.1`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
@@ -98,6 +111,6 @@ Keep the same stack name and named volume across upgrades. Import the new archiv
 
 ## Development
 
-Use Python 3.13, install `requirements.txt`, set `FROSTSCOPE_PASSWORD`, then run `python -m frostscope`. Local development binds to loopback by default. The container uses port 8720 internally. Start with a new data directory by setting `FROSTSCOPE_DATA`.
+Use Python 3.13, install `requirements.txt`, then run `python -m frostscope`. Local development binds to loopback by default and prints a one-time code on initial setup. The container uses port 8720 internally. Start with a new data directory by setting `FROSTSCOPE_DATA`.
 
 Run `python -m unittest discover -s tests -v` for the local suite. The Verify workflow also checks JavaScript syntax, starts the Compose stack, and runs the DNS merge against two throwaway Pi-hole servers on a separate CI bridge. The release workflow builds and smoke-tests both image architectures and publishes versioned images and downloadable archives for each stable tag. The application bundle signing key is read from the release workflow’s Actions secret. Only the public verification key ships with the image.

@@ -10,8 +10,10 @@
 <h1>Your network<br>at a glance.</h1>
 <p>Discover local websites and see what’s changed.</p></div>
 <form id="login"><img class="symbol" src="/assets/mark.svg" alt="">
-<h2>Sign in to FrostScope</h2><p>Use the passphrase set in your Docker stack.</p>
-<label>Passphrase<input name="password" type="password" autocomplete="current-password" required></label>
+<h2>Sign in to FrostScope</h2><p id="loginHelp">Use your dashboard passphrase.</p>
+<label id="setupCode" hidden>One-time setup code<input name="code" type="password" autocomplete="one-time-code" disabled required></label>
+<label><span id="passwordLabel">Passphrase</span><input name="password" type="password" autocomplete="current-password" required></label>
+<label id="confirmSetup" hidden>Repeat passphrase<input name="confirm" type="password" autocomplete="new-password" disabled required></label>
 <button class="primary">Sign in</button><p role="alert" id="loginError"></p></form>
 </section>
 <div id="app" hidden><aside id="sidebar"></aside><div id="shade"></div>
