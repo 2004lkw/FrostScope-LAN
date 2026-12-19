@@ -1,29 +1,12 @@
 services:
   frostscope:
-    image: ghcr.io/2004lkw/frostscope-lan:0.3.1
+    image: ghcr.io/2004lkw/frostscope-lan:0.4.0
     pull_policy: never
     restart: unless-stopped
     ports:
       - "${FROSTSCOPE_LAN_IP:?Set FROSTSCOPE_LAN_IP to the Docker host LAN address}:${FROSTSCOPE_PORT:-4443}:8720"
     volumes:
       - frostscope-data:/data
-    environment:
-      PIHOLE_1_NAME: "${PIHOLE_1_NAME:-}"
-      PIHOLE_1_URL: "${PIHOLE_1_URL:-}"
-      PIHOLE_1_PASSWORD: "${PIHOLE_1_PASSWORD:-}"
-      PIHOLE_1_FINGERPRINT: "${PIHOLE_1_FINGERPRINT:-}"
-      PIHOLE_2_NAME: "${PIHOLE_2_NAME:-}"
-      PIHOLE_2_URL: "${PIHOLE_2_URL:-}"
-      PIHOLE_2_PASSWORD: "${PIHOLE_2_PASSWORD:-}"
-      PIHOLE_2_FINGERPRINT: "${PIHOLE_2_FINGERPRINT:-}"
-      PIHOLE_3_NAME: "${PIHOLE_3_NAME:-}"
-      PIHOLE_3_URL: "${PIHOLE_3_URL:-}"
-      PIHOLE_3_PASSWORD: "${PIHOLE_3_PASSWORD:-}"
-      PIHOLE_3_FINGERPRINT: "${PIHOLE_3_FINGERPRINT:-}"
-      PIHOLE_4_NAME: "${PIHOLE_4_NAME:-}"
-      PIHOLE_4_URL: "${PIHOLE_4_URL:-}"
-      PIHOLE_4_PASSWORD: "${PIHOLE_4_PASSWORD:-}"
-      PIHOLE_4_FINGERPRINT: "${PIHOLE_4_FINGERPRINT:-}"
     read_only: true
     tmpfs:
       - /tmp:size=32m,mode=1777

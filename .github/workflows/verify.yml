@@ -22,7 +22,7 @@ jobs:
         env:
           FROSTSCOPE_LAN_IP: 127.0.0.1
         run: |
-          docker build -t ghcr.io/2004lkw/frostscope-lan:0.3.1 .
+          docker build -t ghcr.io/2004lkw/frostscope-lan:0.4.0 .
           docker compose -f portainer-offline.yaml up -d --wait --wait-timeout 70
           curl -fsS http://127.0.0.1:4443/api/session | python -c 'import json,sys; assert json.load(sys.stdin)["setup"]'
           docker compose -f portainer-offline.yaml exec -T frostscope python -c 'import os; assert "FROSTSCOPE_PASSWORD" not in os.environ'
@@ -33,10 +33,12 @@ jobs:
           docker network create --subnet 172.29.94.0/24 frost-test
           docker pull pihole/pihole:latest
           for slot in 11 12; do
+            password=disposable-fixture-password
+            if [ "$slot" = 12 ]; then password=''; fi
             docker run -d --name "test-$slot" --network frost-test --ip "172.29.94.$slot" \
-              -e FTLCONF_webserver_api_password=disposable-fixture-password \
+              -e "FTLCONF_webserver_api_password=$password" \
               -e FTLCONF_dns_listeningMode=ALL -e FTLCONF_ntp_sync_active=false \
               -e FTLCONF_misc_privacylevel=3 -e FTLCONF_webserver_port=80 pihole/pihole:latest
           done
           docker run --rm --network frost-test -e GITHUB_ACTIONS=true -e PYTHONPATH=/app \
-            -v "$PWD/tests:/tests:ro" ghcr.io/2004lkw/frostscope-lan:0.3.1 python /tests/live_dns.py
+            -v "$PWD/tests:/tests:ro" ghcr.io/2004lkw/frostscope-lan:0.4.0 python /tests/live_dns.py

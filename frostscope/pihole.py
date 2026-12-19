@@ -5,17 +5,16 @@ import hmac
 import http.client
 import ipaddress
 import json
-import os
 import re
 import ssl
 import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from urllib.parse import urlsplit
 
-from .scope import private
+from .pihole_servers import ServerList, candidate, nodes, public
 from .store import app_log, event, get, now, put, rows
 
 KEYS = ("hosts", "cnameRecords")
@@ -25,43 +24,11 @@ class Issue(Exception):
     pass
 
 
-def nodes():
-    configured = {}
-    for i in range(1, 17):
-        key = f"PIHOLE_{i}_"
-        addr = os.getenv(key + "URL", "").strip().rstrip("/")
-        if not addr:
-            continue
-        u = urlsplit(addr)
-        private(u.hostname)
-        if (
-            u.path
-            or u.query
-            or u.fragment
-            or u.username
-            or u.password
-            or "@" in u.netloc
-            or u.scheme not in ("https", "http")
-            or u.port == 0
-            or addr in configured
-        ):
-            raise ValueError(
-                f"Check {key}URL. Use a unique private IP with http:// or https:// and an optional port."
-            )
-        configured[addr] = {
-            "node": os.getenv(key + "NAME") or f"Pi-hole {i}",
-            "address": addr,
-            "slot": i,
-        }
-    return list(configured.values())
-
-
 class API:
     def __init__(self, node):
         self.u = urlsplit(node["address"])
-        key = f"PIHOLE_{node['slot']}_"
-        self.secret = os.getenv(key + "PASSWORD", "")
-        self.pin = os.getenv(key + "FINGERPRINT", "").replace(":", "").lower().strip()
+        self.secret = node.get("password", "") if node.get("auth") == "password" else ""
+        self.pin = node.get("fingerprint", "")
         self.sid = None
 
     def call(self, method, path, body=None):
@@ -95,9 +62,15 @@ class API:
             res = conn.getresponse()
             if res.status not in (200, 201, 204):
                 if res.status in (401, 403):
-                    raise Issue(
-                        f"HTTP {res.status}. Check the application password and configuration write permission."
-                    )
+                    if not self.secret:
+                        raise Issue(
+                            "This Pi-hole denied anonymous access. Check its API permissions or use Password."
+                        )
+                    if method == "PATCH":
+                        raise Issue(
+                            "Pi-hole denied the write. Check configuration permissions for this password."
+                        )
+                    raise Issue("Pi-hole denied access. Check the password and API permissions.")
                 raise Issue(f"Pi-hole returned HTTP {res.status}. Check the v6 API and DNS settings.")
             raw = res.read(4194305)
             if len(raw) > 4194304:
@@ -105,7 +78,7 @@ class API:
             return json.loads(raw) if raw else {}
         except ssl.SSLCertVerificationError:
             raise Issue(
-                "Untrusted API certificate. Set its verified SHA-256 fingerprint in Portainer."
+                "Untrusted API certificate. Edit the server and enter its verified SHA-256 fingerprint."
             ) from None
         except (OSError, http.client.HTTPException):
             raise Issue(
@@ -233,11 +206,25 @@ class Plugin:
     def __init__(self, store):
         self.store = store
         self.lock = threading.Lock()
+        self.servers = ServerList(store.path.parent)
+
+    def configured(self):
+        saved = self.servers.read()
+        if saved is not None:
+            return saved
+        legacy = nodes()
+        return legacy, "stack" if legacy else "empty"
 
     def view(self, db):
         result = get(db, "dns_result", {})
-        with suppress_config_error(result):
-            result["nodes"] = nodes()
+        try:
+            servers, result["revision"] = self.configured()
+            result["nodes"] = [public(n) for n in servers]
+        except (ValueError, OSError) as e:
+            result["nodes"] = []
+            result["error"] = (
+                str(e) if isinstance(e, ValueError) else "Cannot read the Pi-hole server file."
+            )
         result["busy"] = self.lock.locked()
         result["backups"] = rows(
             db, "SELECT id,node,address,ts,reason FROM dns_snapshots ORDER BY id DESC LIMIT 160"
@@ -251,13 +238,56 @@ class Plugin:
                 n["last"] = dict(snap)
         return result
 
-    def start(self, apply):
-        servers = nodes()
-        if not servers:
-            raise ValueError("Configure at least one Pi-hole in the stack.")
+    def reserve(self):
         if not self.lock.acquire(False):
-            raise ValueError("DNS refresh already running.")
-        threading.Thread(target=self._job, args=(servers, apply), daemon=True).start()
+            raise ValueError("Wait for the current Pi-hole operation to finish.")
+
+    def manage(self, data):
+        """The route reserves the plugin while checking that it is enabled."""
+        try:
+            action = data.get("action")
+            if action not in ("save", "remove", "test"):
+                raise ValueError("Choose a server action.")
+            servers, revision = self.configured()
+            if data.get("revision") != revision:
+                raise ValueError("The server list changed. Reload Pi-hole Sync before continuing.")
+            node = candidate(servers, data)
+            if action == "test":
+                records, error = fetch(node)
+                with self.store.open(True) as db:
+                    if error:
+                        app_log(db, "Pi-hole connection test failed.", "warning")
+                    else:
+                        app_log(db, "Pi-hole connection test passed.")
+                if error:
+                    raise ValueError(error)
+                return {"count": sum(map(len, records.values()))}
+            updated = [n for n in servers if n["slot"] != node["slot"]]
+            if action == "save":
+                updated.append(node)
+                updated.sort(key=lambda n: n["slot"])
+            with self.store.open(True) as db:
+                self.servers.write(updated)
+                put(db, "dns_result", {})
+                app_log(db, "Pi-hole server removed." if action == "remove" else "Pi-hole server saved.")
+            return {"ok": True}
+        finally:
+            self.lock.release()
+
+    def start(self, apply, revision=None):
+        self.reserve()
+        try:
+            servers, current = self.configured()
+            if revision is not None and revision != current:
+                raise ValueError("The server list changed. Reload Pi-hole Sync before continuing.")
+            if not servers:
+                raise ValueError("Add a server in Pi-hole Sync first.")
+            if apply and len(servers) < 2:
+                raise ValueError("Sync requires at least two Pi-hole servers.")
+            threading.Thread(target=self._job, args=(servers, apply), daemon=True).start()
+        except Exception:
+            self.lock.release()
+            raise
 
     def _job(self, servers, apply):
         try:
@@ -330,12 +360,3 @@ class Plugin:
                 )
         finally:
             self.lock.release()
-
-
-@contextmanager
-def suppress_config_error(result):
-    try:
-        yield
-    except ValueError:
-        result["nodes"] = []
-        result["error"] = "Invalid Pi-hole URL. Use a unique private IPv4 origin for each server."

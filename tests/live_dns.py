@@ -6,15 +6,14 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
-from frostscope import pihole, probe, scope, store
+from frostscope import pihole, probe, scope
+from frostscope.app import create
 
 assert os.environ.get("GITHUB_ACTIONS") == "true"
-for index, ip in enumerate(("172.29.94.11", "172.29.94.12"), 1):
-    os.environ[f"PIHOLE_{index}_URL"] = "http://" + ip
-    os.environ[f"PIHOLE_{index}_PASSWORD"] = "disposable-fixture-password"
-
-servers = pihole.nodes()
-assert len(servers) == 2
+servers = [
+    dict(address="http://172.29.94.11", auth="password", password="disposable-fixture-password"),
+    dict(address="http://172.29.94.12", auth="none"),
+]
 
 
 def wait_for(node):
@@ -45,17 +44,32 @@ for i, s in enumerate(servers):
     assert len(wait_for(s)["hosts"]) == 2
 
 with tempfile.TemporaryDirectory() as d:
-    db = store.Store(d)
-    plug = pihole.Plugin(db)
-    plug.start(True)
+    app = create(d, "temporary-dashboard-passphrase")
+    web = app.test_client()
+    web.environ_base["HTTP_X_FROSTSCOPE"] = "1"
+    assert web.post("/api/login", json={"password": "temporary-dashboard-passphrase"}).status_code == 200
+    assert web.post("/api/settings", json=dict(pihole=True, scheduled=False)).status_code == 200
+    for server in servers:
+        rev = web.get("/api/pihole").json["revision"]
+        for action in ("test", "save"):
+            reply = web.post("/api/pihole/servers", json=dict(action=action, revision=rev, **server))
+            assert reply.status_code == 200, reply.data
+            if action == "test":
+                assert reply.json["count"] == 3
+    plug = app.extensions["plugin"]
+    view = web.get("/api/pihole").json
+    assert [n["auth"] for n in view["nodes"]] == ["password", "none"]
+    assert all("password" not in n for n in view["nodes"])
+    assert (
+        web.post("/api/pihole", json=dict(action="sync", revision=view["revision"])).status_code == 200
+    )
     assert plug.lock.acquire(timeout=120)
     plug.lock.release()
-    with db.open() as con:
-        report = plug.view(con)
-        print(report)
-        assert len(report["conflicts"]) == 1 and report["conflicts"][0]["name"] == "conflict.test"
-        assert len(report["backups"]) == 4
-        assert all(x.get("added") == 2 for x in report["results"].values())
+    report = web.get("/api/pihole").json
+    print(report)
+    assert len(report["conflicts"]) == 1 and report["conflicts"][0]["name"] == "conflict.test"
+    assert len(report["backups"]) == 4
+    assert all(x.get("added") == 2 for x in report["results"].values())
     for i, s in enumerate(servers):
         records = wait_for(s)
         assert sorted(records["hosts"]) == sorted(

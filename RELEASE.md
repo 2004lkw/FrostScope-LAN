@@ -1,12 +1,16 @@
-# FrostScope v0.3.1
+# FrostScope v0.4.0
 
-- **Logs** appears below Scan history. Switch between Combined, Application and Scanner, search for a message or scan number, filter by severity and export matching entries as CSV.
-- **Scanner logs** track progress and results, including interrupted runs and unavailable ping checks. Select a recent scan number to open its results.
-- **Application logs** record startup, sign-ins, settings changes, Pi-hole operations and updates. The dashboard retains up to 5,000 entries across both sources, starting with this release.
-- **Update diagnostics** tell you which hostname failed and distinguish DNS, HTTPS, certificate, rate limit and download errors. Automatic checks retry network failures after an hour. Certificate and release signature verification remain enabled.
+## Manage servers inside Pi-hole Sync
+
+- Enable **Settings → Plugins → Pi-hole Sync** and save. Open **Tools → Pi-hole Sync → Add server**. Add, test, edit or remove up to 16 Pi-hole v6 servers without editing Portainer.
+- Choose **Password** or **No authentication** per server. No username is needed. Anonymous mode works when the server already allows it. FrostScope leaves the server's sign-in settings alone.
+- **Test connection** checks DNS read access without changing records. **Fetch & compare** saves downloads. **Sync now** appears when two or more servers are configured and requires write access.
+- Turning the plugin off hides it from Tools and blocks access to its page, API and downloads. Turning it on again restores the server list and saved DNS copies.
 
 ## Upgrade
 
-Back up the database and allow any active jobs to finish. Use **Settings → Updates → Check for updates → Update now**. Versions 0.2.1 and 0.3.0 can install this signed application directly. If automatic updates are enabled, the application can install while idle. Sign in again after the restart. The Docker image version can stay at the earlier version.
+Back up the database. When jobs finish, choose **Settings → Updates → Check for updates → Update now** and sign in after restart. Automatic updates can install while idle. The existing Docker image and stack can stay in place.
 
-For a new installation, follow the [Portainer guide](https://github.com/2004lkw/FrostScope-LAN#installation).
+FrostScope reads any existing stack entries until you save or remove a server. That first edit moves the active list into the persistent volume. Keep a protected backup of the full volume, which holds both the encrypted list and its key. Database downloads exclude both files. HTTP connections send credentials unencrypted.
+
+See the [Pi-hole Sync guide](https://github.com/2004lkw/FrostScope-LAN#pi-hole-sync) for setup, migration and write permissions. For a new installation, use the [Portainer guide](https://github.com/2004lkw/FrostScope-LAN#installation).

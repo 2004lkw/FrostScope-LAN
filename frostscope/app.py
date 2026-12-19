@@ -459,21 +459,33 @@ def create(directory_path=None, password=None, scheduler=False):
                 "frostscope.sqlite3", destination.serialize(), "application/octet-stream"
             )
 
-    @app.route("/api/pihole", methods=["GET", "POST"])
+    @app.get("/api/pihole")
     def dns():
         with store.open() as db:
             if not settings(db)["pihole"]:
                 abort(404)
-            if request.method == "GET":
-                return jsonify(plugin.view(db))
-            op = body().get("action")
-            if op not in ("refresh", "sync"):
-                abort(400)
-            with jobs.lock:
-                if jobs.restarting:
-                    abort(503)
-                plugin.start(op == "sync")
-            return jsonify(started=True)
+            return jsonify(plugin.view(db))
+
+    @app.post("/api/pihole", defaults={"manage": False})
+    @app.post("/api/pihole/servers", defaults={"manage": True})
+    def dns_action(manage):
+        # Settings changes and update restarts use the same lock. Reserve the
+        # plugin here, then release the jobs lock before a connection test.
+        with jobs.lock, store.open() as db:
+            if not settings(db)["pihole"]:
+                abort(404)
+            if jobs.restarting:
+                abort(503)
+            data = body()
+            if manage:
+                plugin.reserve()
+            else:
+                op = data.get("action")
+                if op not in ("refresh", "sync"):
+                    abort(400)
+                plugin.start(op == "sync", data.get("revision"))
+                return jsonify(started=True)
+        return jsonify(plugin.manage(data))
 
     @app.get("/api/pihole/<int:sid>.<fmt>")
     def dns_file(sid, fmt):

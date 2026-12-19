@@ -23,7 +23,7 @@ HTTP traffic includes your dashboard passphrase, session and directory data with
 
 ### Registry and Compose alternative
 
-Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.3.1`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.3.1 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.4.0`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.4.0 .` followed by `docker compose -f portainer-offline.yaml up -d`.
 
 ### Dashboard sign-in and changing an existing port
 
@@ -84,22 +84,21 @@ Services opens on **Responding**. This view includes monitored ports that were o
 
 This optional plugin uses the [Pi-hole v6 API](https://docs.pi-hole.net/api/). It only manages **local DNS hosts and CNAME records**. It leaves adlists, DHCP, clients, query history, blocking settings and upstream servers alone.
 
-1. Use [application passwords](https://docs.pi-hole.net/api/auth/) on each Pi-hole. Compare and download first. Sync requires configuration write access. Pi-hole restricts application passwords by default. Review [the app_sudo setting](https://docs.pi-hole.net/ftldns/configfile/#app_sudo) on each node before deciding whether to allow these broader permissions. Settings managed by Docker environment variables can be read-only.
-2. Set these variables in the FrostScope stack. Repeat for slots 2, 3 and 4. The Compose files already forward all four sets. The application accepts up to 16 slots when the additional variables are passed to the container.
+1. Enable **Settings → Plugins → Pi-hole Sync** and save settings. Open **Tools → Pi-hole Sync → Add server**. You can add up to 16 servers without changing Portainer.
+2. Enter an optional name and a private IPv4 address, such as `192.168.50.10`. A bare IP uses HTTP. You can also paste a URL such as `https://192.168.50.10:8443/admin/`. For a private HTTPS certificate, enter the verified leaf certificate's SHA-256 fingerprint, with or without colons.
+3. Choose **Password** for a [Pi-hole v6 password or application password](https://docs.pi-hole.net/api/auth/). Pi-hole v6 does not use a username. Choose **No authentication** only for a server that already allows anonymous access. This clears the stored password on save and leaves Pi-hole's own settings unchanged.
+4. Select **Test connection** to check DNS read access, then **Save server**. Testing makes no DNS changes and saves no snapshot. You can save a server while it is offline. Editing a name preserves the password when the field is blank. Changing the address or certificate pin requires re-entering the password.
+5. Use **Fetch & compare** to preview additions and download CSV or JSON copies. **Sync now** appears with at least two servers. It makes new backups, adds missing records and verifies the results one server at a time. Offline servers are skipped. Changing configuration can briefly restart Pi-hole DNS service.
 
-| Variable | Example or purpose |
-| --- | --- |
-| `PIHOLE_1_NAME` | Office |
-| `PIHOLE_1_URL` | `https://192.168.50.10` with no `/admin` path. A private IPv4 address and optional port are accepted. |
-| `PIHOLE_1_PASSWORD` | Per-server Pi-hole application password |
-| `PIHOLE_1_FINGERPRINT` | For self-signed HTTPS, the SHA-256 fingerprint of that server's verified leaf certificate. Hex with or without colons. |
+Sync requires configuration write access. Pi-hole restricts application passwords by default. Review [app_sudo](https://docs.pi-hole.net/ftldns/configfile/#app_sudo) before allowing broader permissions. Docker-managed settings can be read-only. A successful connection test verifies reads only.
 
-3. Redeploy FrostScope. Under **Settings → Plugins**, enable Pi-hole Sync and save. Use **Fetch & compare** to save a fresh copy and see proposed additions. Download each server's local records in CSV or JSON. The most recent saved snapshot stays available if the server goes offline.
-4. **Sync now** performs a fresh comparison, snapshots each participating server, adds missing entries and verifies the results one server at a time. It skips servers it cannot read. Rerun sync once a server returns. A configuration change can briefly restart Pi-hole DNS service.
+Disabling the plugin in Settings removes the tool and blocks its page, server actions and DNS downloads. Enabling it again restores the saved list and downloads. Removing a server from FrostScope keeps its backups and leaves the Pi-hole untouched.
 
 The merge is additive. A name with different values of the same record type, incompatible A/AAAA and alias definitions, or different alias TTLs is flagged. Valid A and AAAA entries may coexist. Conflict resolution is manual in Pi-hole. A deletion on one server can be repopulated by another. To intentionally remove a record, remove it on every server before the next sync. Avoid making concurrent edits during a sync. Each write rechecks the destination and sends only the relevant DNS arrays. Pi-hole does not offer a cross-server transaction. If verification fails, recheck the saved backups and run a comparison before retrying.
 
-Use HTTPS with verified certificates or a verified per-server fingerprint wherever possible for Pi-hole. An HTTP API URL sends credentials unencrypted on that network segment. FrostScope never sends those passwords to dashboard clients. Portainer and Docker administrators can inspect environment variables. Keep them out of Git.
+**Storage and upgrades.** FrostScope encrypts the server list and passwords in `/data/pihole-servers.enc` using `/data/pihole-servers.key`. Protect and back up the whole volume. Anyone with access to both files can decrypt the list. The database backup includes DNS snapshots but excludes these two files. FrostScope never returns a saved password to the dashboard. Use HTTPS where available. HTTP sends credentials unencrypted on each HTTP connection, including from your browser to FrostScope.
+
+Existing stack entries remain usable until the first save or removal in Pi-hole Sync. That edit saves the entire resulting list in the volume. Future stack changes will no longer override it. Verify the saved entries before removing old environment variables from Portainer or switching to the new Compose template. Earlier application versions only read stack entries.
 
 ## Exports
 
@@ -109,7 +108,7 @@ Open **Settings → Data → Export data** to select Websites, Network map, Serv
 
 Open **Logs** below **Scan history**. Choose **Combined**, **Application** or **Scanner**, select a level and search by message or scan number, such as `Scan #42`. Select a recent scan number to view its results. Live updates pause when you browse older pages. **Refresh** returns to the latest entries. **Export CSV** includes every retained entry matching the filters, with timestamps in UTC.
 
-The dashboard keeps up to 5,000 entries across both sources in the data volume. Recording starts with this release. Application entries cover startup, sign-ins, settings, Pi-hole operations and updates. Scanner entries summarize each run, including progress, cancellations, interruptions and unavailable ping checks. The viewer requires a dashboard session. It excludes credentials, setup codes, raw HTTP responses, DNS records and signed download links. For faults before the dashboard starts, check the container log in Portainer.
+The dashboard keeps up to 5,000 entries across both sources in the data volume. Recording starts with v0.3.1. Application entries cover startup, sign-ins, settings, Pi-hole operations and updates. Scanner entries summarize each run, including progress, cancellations, interruptions and unavailable ping checks. The viewer requires a dashboard session. It excludes credentials, setup codes, raw HTTP responses, DNS records and signed download links. For faults before the dashboard starts, check the container log in Portainer.
 
 ## Backups and upgrades
 
@@ -123,7 +122,7 @@ For a one-time administrator reset on redeployment, the optional container envir
 
 ### First upgrade from 0.1.0
 
-Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.3.1`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
+Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.4.0`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
 
 ### In-app updates
 
@@ -143,4 +142,4 @@ After correcting the cause, select **Check for updates**. With automatic updates
 
 Use Python 3.13 and install `requirements.txt`. On systems without a time-zone database, such as Windows, also install `tzdata`. Run `python -m frostscope`. Local development binds to loopback by default and prints a one-time code on initial setup. The container uses port 8720 internally. Start with a new data directory by setting `FROSTSCOPE_DATA`.
 
-Run `python -m unittest discover -s tests -v` for the local suite. The Verify workflow also checks JavaScript syntax, starts the Compose stack, and runs the DNS merge against two throwaway Pi-hole servers on a separate CI bridge. The release workflow builds and smoke-tests both image architectures and publishes versioned images and downloadable archives for each stable tag. The application bundle signing key is read from the release workflow’s Actions secret. Only the public verification key ships with the image.
+Run `python -m unittest discover -s tests -v` for the local suite. The Verify workflow also checks JavaScript syntax, starts the Compose stack, and tests password and anonymous access plus a two-way DNS merge on two isolated Pi-hole containers. The release workflow builds and smoke-tests both image architectures and publishes versioned images and downloadable archives for each stable tag. The application bundle signing key is read from the release workflow’s Actions secret. Only the public verification key ships with the image.

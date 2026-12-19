@@ -72,7 +72,7 @@ function passwordDialog(){
 function resetDialog(){
   showDialog("Clear inventory and history?",`<form id="inventoryReset">
   <p>This permanently deletes all websites (${num(db.sites.length)}), custom names, favorites, notes, previews, service and ping results, scan history, scanner logs and activity.</p>
-    <p>Settings, exclusions, sign-in and Pi-hole backups stay intact. Your Pi-hole servers are untouched.</p>
+    <p>Your settings, exclusions, sign-in and saved backups stay intact.</p>
     <p><a href="/api/backup" download>Download a database backup first</a></p>
     <label>Type CLEAR to confirm<input name="confirmation" pattern="CLEAR" autocomplete="off" required></label>
     <div class="row wrap"><button class="danger">Permanently clear inventory</button>${btn("close","Cancel")}</div>
@@ -367,7 +367,7 @@ function settingsView(){
   <p>Separate items with commas or line breaks. The saved scope covers ${num(db.addresses)} addresses and ${db.portCount} ports. Only scan networks you manage.</p></section>
   ${schedulePanel(c)}${accessPanel()}</div><div>
   <section class="panel"><h2>Workspace</h2>${toggle("homepage","Personal homepage","Show favorites, an overview and draggable tiles when you sign in.")}${toggle("previews","Hover previews","Cache a text and layout preview of public pages. Turning this off clears previews.")}</section>
-  <section class="panel"><h2>Plugins</h2>${toggle("pihole","Pi-hole Sync","Compare and merge local DNS entries on Pi-hole v6 servers. Sync runs only on request.")}</section>
+  <section class="panel"><h2>Plugins</h2>${toggle("pihole","Pi-hole Sync","Adds Pi-hole Sync to Tools. Turning it off keeps your servers and backups.")}</section>
   <section class="panel" id="updates">${updatePanel(db.updates)}</section>
   <section class="panel" id="dataPanel"><h2>Data</h2>
   <div class="row wrap">${btn("export-data","Export data","download","primary")}<a class="button" href="/api/backup" download>${icon("download")}Backup database</a></div>
@@ -375,7 +375,7 @@ function settingsView(){
   <details><summary>Import CSV</summary>
     <label>Website report<input id="upload" type="file" accept=".csv"></label>
     ${btn("import","Import CSV","plus")}</details>
-  <div class="clearInventory"><p>Start fresh while keeping settings, exclusions and DNS backups.</p>${btn("reset-inventory","Clear inventory and history","ban","danger")}</div>
+  <div class="clearInventory"><p>Start fresh while keeping settings, exclusions and saved backups.</p>${btn("reset-inventory","Clear inventory and history","ban","danger")}</div>
   </section></div></div>
   ${serviceOptions(c)}
   <div class="savebar"><span>${db.ready?"Changes apply after saving.":"Saving completes initial setup."}</span><button class="primary">${icon("check")}Save settings</button></div></form>`;
@@ -396,35 +396,6 @@ function runs(){
   (db.runs.length?`<div class="tablebox"><table><thead><tr><th>Scan</th><th>Status</th><th>Checks</th><th>Web responses</th><th>Service responses</th><th>Ping replies</th><th>New sites</th><th>Duration</th><th></th></tr></thead><tbody>
   ${db.runs.map(r=>`<tr><td><b class="capitalize">${esc(r.mode)}</b> #${r.id}<small>${date(r.started)}</small></td><td>${esc(r.state)}</td><td>${num(r.done)} / ${num(r.total)}</td><td>${r.mode==="services"?"—":num(r.hits)}</td><td>${r.service_checks?`${num(r.service_hits)} / ${num(r.service_checks)}`:"—"}</td><td>${r.pings?`${num(r.replies)} / ${num(r.pings)}`:"—"}</td><td>${r.mode==="services"?"—":num(r.added)}</td><td>${Math.round((r.ended||Date.now()/1000)-r.started)}s</td><td>${btn("run","Results","detail","",r.id)}</td></tr>`).join("")}</tbody></table></div>`:empty("No scans yet","Run a scan or review the schedule in Settings."));
 }
-function downloads(id){
-  return `<a href="/api/pihole/${id}.csv" download>CSV</a> · <a href="/api/pihole/${id}.json" download>JSON</a>`;
-}
-async function dns(){
-  const info=await api("pihole");
-  const nodes=info.nodes||[];
-  return heading("Pi-hole Sync","Merge missing A, AAAA and CNAME records across participating Pi-holes.",
-    info.busy?`<span class="pill">Checking servers…</span>`:`<div class="row wrap">${btn("refresh","Fetch & compare","download")}${btn("sync","Sync now","sync","primary")}</div>`)+`
-   <section class="panel"><h2>How sync works</h2>
-   <p>Sync now reads each online server, takes a backup and adds missing entries in both directions. Offline copies stay out of the merge. Conflicting names are skipped. Deletions do not propagate.</p>
-   <details ${nodes.length?"":"open"}><summary>Connect Pi-hole v6 servers in Portainer</summary>
-   <p>Set these stack variables for each server, using numbers 1–16. Redeploy the stack after changes. Use a Pi-hole application password with configuration write access for sync. A private HTTPS certificate can be pinned using its verified SHA-256 fingerprint.</p>
-   <pre>PIHOLE_1_NAME=Office\nPIHOLE_1_URL=https://192.168.50.2\nPIHOLE_1_PASSWORD=…\nPIHOLE_1_FINGERPRINT=…</pre></details>
-   ${info.error?`<p class="error">${esc(info.error)}</p>`:""}</section>
-   <div class="section"><h2>Servers</h2><small>Last comparison · ${date(info.time)}</small></div>
-   <div class="cards">${nodes.map(n=>{
-     const r=info.results?.[n.address];
-     const adds=r?.additions?[...r.additions.hosts,...r.additions.cnameRecords]:[];
-     return `<section class="card"><h3>${esc(n.node)}</h3><small>${esc(n.address)}</small>
-     <p class="${r?.error?"error":""}">${esc(r?.error||(!r?"Not checked":`${r.count} records · ${r.added??adds.length} ${r.added?"added":"missing"}`))}</p>
-     ${adds.length?`<details><summary>${r.added?"Added":"Proposed"} entries</summary><pre>${esc(adds.join("\n"))}</pre></details>`:""}
-     ${n.last?`<small>Saved ${date(n.last.ts)}</small><div>${downloads(n.last.id)}</div>`:""}</section>`;
-   }).join("")}</div>
-   <section class="panel"><h2>Conflicts (${info.conflicts?.length||0})</h2>
-   ${(info.conflicts||[]).map(c=>`<details open><summary>${esc(c.name)}</summary>${c.values.map(s=>`<p>${esc(s.address)} · ${esc(s.value)}</p>`).join("")}</details>`).join("")||"<p>No unresolved conflicts reported.</p>"}
-   <small>Resolve conflicting names in Pi-hole, then compare again.</small></section>
-   <section class="panel"><h2>Saved DNS downloads</h2><p>Fetch & compare takes a fresh copy without changing DNS. Offline servers retain the last successful snapshot.</p>
-   ${info.backups.map(b=>`<div class="event"><div><b>${esc(b.node)}</b> · ${esc(b.reason)}<small>${date(b.ts)} · ${esc(b.address)}</small></div><div>${downloads(b.id)}</div></div>`).join("")}</section>`;
-}
 async function refresh(){
   db=await api("state");
   $("#access").hidden=true;$("#app").hidden=false;
@@ -440,6 +411,7 @@ async function render(keep=false){
     to=db.settings.homepage?"home":"sites";
   }
   if(page!==to){
+    if(page==="dns"&&$("#dnsServerForm"))$("#modal").close();
     if(["sites","history","home"].includes(page))previous=page;
     page=to;
     if(!keep){query=net="";filter=page==="sites"?"online":""}
@@ -523,7 +495,10 @@ async function action(b){
         <p>${responseCounts(r,true)}</p>${checks.map(x=>`<div class="event"><b>${esc(x.ip)}:${x.port} · ${esc(db.serviceCatalog.find(s=>s.kind===x.kind)?.name||x.kind)} check</b>${esc(checkLabel(x.state))}</div>`).join("")}${list.map(v=>`<div class="event"><a href="#site/${v.site}" data-do="close">${esc(addressOf(v))}</a>${v.code||esc(v.state)}</div>`).join("")}`);
       break;
     }
-    case "sync":case "refresh":await api("pihole",{action:op});await reload();break;
+    case "server-add":case "server-edit":case "server-test":case "server-remove":
+      await serverAction(op,id);break;
+    case "sync":case "refresh":
+      await api("pihole",{action:op,revision:$("#dnsServers").dataset.revision});await reload();break;
   }
 }
 
@@ -531,7 +506,10 @@ function problem(err){
   if($("#modal").open)$("#modalError").textContent=err.message;
   else notice(err.message,true);
 }
-$("#modal").addEventListener("close",()=>$("#passwordChange")?.reset());
+$("#modal").addEventListener("close",()=>{
+  $("#passwordChange")?.reset();
+  $("#dnsServerForm")?.remove();
+});
 document.addEventListener("click",async e=>{
   if(e.target.id==="shade"||e.target.closest("#sidebar a"))document.body.classList.remove("menuOpen");
   const b=e.target.closest("[data-do]");
@@ -564,7 +542,9 @@ document.addEventListener("submit",async e=>{
     }else if(f.id==="inventoryReset"){
       await api("inventory/reset",{confirmation:data.confirmation});
       f.reset();$("#modal").close();visible=[];filter=net=query=previous="";serviceState="reachable";serviceType="all";
-      await reload();notice("Inventory and history cleared. Settings and DNS backups kept.");
+      await reload();notice("Inventory and history cleared. Settings and backups kept.");
+    }else if(f.id==="dnsServerForm"){
+      await submitServer(f);
     }else if(f.id==="newCheck"){
       await verifyCheck(f);
     }else if(f.id==="settings"){
@@ -610,7 +590,7 @@ setInterval(async()=>{
     if(page==="settings"&&$("#updates")&&!asking&&JSON.stringify(old.updates)!==JSON.stringify(db.updates)){
       $("#updates").innerHTML=updatePanel(db.updates);
     }
-    if(page==="dns"&&(old.pluginBusy||db.pluginBusy))await render(true);
+    if(page==="dns"&&(!db.settings.pihole||old.pluginBusy||db.pluginBusy||$("#dnsServers")?.ariaBusy==="true"))await render(true);
     if(page==="logs")await refreshLogs();
   }catch(err){problem(err)}finally{polling=false}
 },1000);
