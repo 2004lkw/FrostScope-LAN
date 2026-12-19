@@ -4,13 +4,15 @@ import asyncio
 import logging
 import threading
 import time
+from collections import defaultdict
 
-from . import catalog, probe, reachability, scope, services, timing
+from . import catalog, names, network_history, probe, reachability, scope, services, timing
 from .store import get, now, put, record, rows, scan_log, settings
 
 
 class Jobs:
-    def __init__(self, store):
+    def __init__(self, store, plugin=None):
+        self.plugin = plugin
         self.store = store
         self.lock = threading.RLock()
         self.stop = threading.Event()
@@ -29,11 +31,16 @@ class Jobs:
 
     def schedule(self):
         def tick():
+            prune_at = 0
             while True:
                 time.sleep(1)
                 try:
                     if self.active:
                         continue
+                    if now() >= prune_at:
+                        with self.store.open(True) as db:
+                            network_history.prune(db)
+                        prune_at = now() + 3600
                     with self.store.open() as db:
                         due = self.next_run(db)
                     if due is not None and now() >= due:
@@ -105,10 +112,13 @@ class Jobs:
     def _run(self, run, cfg, pairs, known):
         state = "completed"
         reason = ""
+        cfg["_seen"] = defaultdict(set)
         try:
             asyncio.run(self._scan(run, cfg, pairs, known))
             if cfg["_services"] and not self.stop.is_set():
                 asyncio.run(self._services(run, cfg))
+            if not self.stop.is_set() and cfg["_seen"]:
+                names.observe(self.store, run, cfg, self.stop)
             if self.stop.is_set():
                 state = "cancelled"
         except Exception as exc:
@@ -122,13 +132,26 @@ class Jobs:
                         (state, now(), reason, run),
                     )
                     r = db.execute("SELECT * FROM runs WHERE id=?", (run,)).fetchone()
+                    if state == "completed":
+                        try:
+                            network_history.capture(db, self.plugin, run)
+                        except Exception:
+                            logging.exception("Network snapshot failed")
+                            scan_log(db, run, "Could not save this network snapshot.", "warning")
+                    ping_summary = (
+                        "Ping unavailable."
+                        if r["pings"] and r["ping_errors"] == r["pings"]
+                        else f"Ping replies: {r['replies']:,}."
+                        if r["pings"]
+                        else "Ping off."
+                    )
                     level = {"failed": "error", "cancelled": "warning"}.get(state, "info")
                     scan_log(
                         db,
                         run,
                         f"{reason or 'Scan ' + state + '.'} {r['done']:,} of {r['total']:,} checks "
                         f"in {r['ended'] - r['started']}s. Web responses: {r['hits']:,}. "
-                        f"Service responses: {r['service_hits']:,}. Ping replies: {r['replies']:,}.",
+                        f"Service responses: {r['service_hits']:,}. {ping_summary}",
                         level,
                     )
                 self.active = None
@@ -154,6 +177,8 @@ class Jobs:
                         services.save(db, run, item, result)
                         checks += 1
                         hits += result in services.POSITIVE
+                        if result in services.POSITIVE:
+                            cfg["_seen"][item[0]].add(item[2])
                 db.execute(
                     """UPDATE runs SET done=done+?,service_checks=service_checks+?,
                     service_hits=service_hits+? WHERE id=?""",
@@ -175,6 +200,9 @@ class Jobs:
             if self.stop.is_set():
                 return
             with self.store.open(True) as db:
+                for ip, (state, _) in zip(selected, results):
+                    if state == "reply":
+                        cfg["_seen"][ip].add(None)
                 reachability.save(
                     db,
                     run,
@@ -199,13 +227,19 @@ class Jobs:
                 r = db.execute(
                     "SELECT pings,replies,ping_errors FROM runs WHERE id=?", (run,)
                 ).fetchone()
-                scan_log(db, run, f"Ping replies: {r['replies']:,} of {r['pings']:,} checks.")
+                sent = r["pings"] - r["ping_errors"]
+                if sent:
+                    scan_log(db, run, f"Ping replies: {r['replies']:,} of {sent:,} usable checks.")
                 if r["ping_errors"]:
                     scan_log(
                         db,
                         run,
                         f"Ping unavailable for {r['ping_errors']:,} addresses. "
-                        "Check ICMP permissions or routing.",
+                        + (
+                            reachability.diagnosis()["message"]
+                            if not sent
+                            else "Check ICMP permissions or routing."
+                        ),
                         "warning",
                     )
         tasks = iter(pairs)
@@ -224,6 +258,8 @@ class Jobs:
                     if (ip, port) in self.deny or (ip, None) in self.deny:
                         continue
                     hits += bool(result)
+                    if result:
+                        cfg["_seen"][ip].add(port)
                     if result or (ip, port) in known:
                         added += record(db, ip, port, result, run, cfg["misses"])
                 db.execute(

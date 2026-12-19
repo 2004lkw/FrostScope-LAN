@@ -2,13 +2,43 @@
 
 import asyncio
 import errno
+import os
 import secrets
 import socket
 import sys
 from ipaddress import IPv4Address
+from pathlib import Path
 
 from . import catalog, scope, services
-from .store import now, settings
+from .store import add_names, now, settings
+
+
+def diagnosis():
+    """Test socket creation locally without transmitting anything."""
+    if sys.platform != "linux":
+        return dict(ready=False, message="Ping requires the Linux container.")
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP):
+            return dict(ready=True, message="Linux permits ICMP echo sockets.")
+    except OSError as exc:
+        reason = errno.errorcode.get(exc.errno, "socket error")
+    group = os.getegid()
+    try:
+        lo, hi = map(int, Path("/proc/sys/net/ipv4/ping_group_range").read_text().split())
+        if not any(lo <= g <= hi for g in [group, *os.getgroups()]):
+            return dict(
+                ready=False,
+                message=f"Ping blocked ({reason}). Linux allows groups {lo}–{hi}. "
+                f"Set net.ipv4.ping_group_range to '{group} {group}' in this service’s "
+                "Portainer stack and redeploy it with the same data volume.",
+            )
+    except (OSError, ValueError):
+        pass
+    return dict(
+        ready=False,
+        message=f"ICMP socket unavailable ({reason}) for group {group}. "
+        "Check the container runtime and host network policy.",
+    )
 
 
 async def ping(ip, timeout):
@@ -101,4 +131,21 @@ def network(db):
             h["status"] = "No response"
         else:
             h["status"] = "Unknown"
+    add_names(db, hosts.values(), cfg)
+    for r in db.execute(
+        """SELECT ip, min(first) AS first, max(last) AS last FROM (
+        SELECT ip,first,last FROM sites UNION ALL SELECT ip,first,last FROM host_seen
+        UNION ALL SELECT ip,last,last FROM pings WHERE ? AND last IS NOT NULL
+        UNION ALL SELECT ip,first,last FROM all_services WHERE ? AND last IS NOT NULL
+        ) GROUP BY ip""",
+        (cfg["ping"], cfg["services"]),
+    ):
+        if r["ip"] in hosts and not hosts[r["ip"]]["excluded"]:
+            hosts[r["ip"]].update(first_seen=r["first"], last_seen=r["last"])
+    for r in db.execute("SELECT ip,label,category FROM sites WHERE label!='' OR category!=''"):
+        h = hosts.get(r["ip"])
+        if h and not h["excluded"]:
+            for field, collection in (("label", "labels"), ("category", "categories")):
+                if r[field] and r[field] not in h.setdefault(collection, []):
+                    h[collection].append(r[field])
     return list(hosts.values())

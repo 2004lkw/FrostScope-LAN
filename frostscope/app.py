@@ -11,7 +11,18 @@ from datetime import timedelta
 from flask import Flask, abort, jsonify, request, send_from_directory, session
 from werkzeug.exceptions import HTTPException
 
-from . import VERSION, catalog, pihole, reachability, scope, services, timing, transfer
+from . import (
+    VERSION,
+    catalog,
+    dns_records,
+    network_history,
+    pihole,
+    reachability,
+    scope,
+    services,
+    timing,
+    transfer,
+)
 from .access import Access
 from .jobs import Jobs
 from .store import (
@@ -45,8 +56,8 @@ def create(directory_path=None, password=None, scheduler=False):
     )
     store = Store(directory_path or os.getenv("FROSTSCOPE_DATA", "data"))
     access = Access(store.path.parent, password)
-    jobs = Jobs(store)
     plugin = pihole.Plugin(store)
+    jobs = Jobs(store, plugin)
     updates = Updates(store, jobs, plugin)
     app.extensions.update(store=store, jobs=jobs, plugin=plugin, updates=updates, access=access)
     failures = deque()
@@ -190,12 +201,17 @@ def create(directory_path=None, password=None, scheduler=False):
                 ready=get(db, "ready", False),
                 next=jobs.next_run(db),
                 active=jobs.active,
-                runs=rows(db, "SELECT * FROM runs ORDER BY id DESC LIMIT 100"),
+                runs=rows(
+                    db,
+                    "SELECT r.*,h.run AS snapshot FROM runs r LEFT JOIN network_history h ON r.id=h.run AND h.ts>=? ORDER BY r.id DESC LIMIT 100",
+                    (now() - network_history.RETENTION,),
+                ),
                 events=rows(
                     db,
                     """SELECT e.*,s.ip,s.port FROM events e LEFT JOIN sites s ON s.id=e.site
                                   ORDER BY e.id DESC LIMIT 250""",
                 ),
+                pingInfo=reachability.diagnosis() if cfg["ping"] else None,
                 pluginBusy=plugin.lock.locked(),
                 addresses=len(addresses),
                 subnets=sorted(
@@ -217,10 +233,24 @@ def create(directory_path=None, password=None, scheduler=False):
     def list_services():
         return jsonify(service_results())
 
+    @app.get("/api/network/history")
+    def map_runs():
+        with store.open() as db:
+            return jsonify(
+                network_history.recent(
+                    db, request.args.get("until", type=int), request.args.get("before", type=int)
+                )
+            )
+
+    @app.get("/api/network/history/<int:rid>")
+    def saved_map(rid):
+        with store.open() as db:
+            return jsonify(network_history.read(db, rid))
+
     @app.get("/api/network")
     def network_map():
         with store.open() as db:
-            return jsonify(reachability.network(db))
+            return jsonify(network_history.current(db, plugin))
 
     @app.post("/api/services/verify")
     def verify_service():
@@ -322,6 +352,8 @@ def create(directory_path=None, password=None, scheduler=False):
             cfg = scope.validate(catalog.merge(old, incoming))
             if plugin.lock.locked() and not cfg["pihole"]:
                 raise ValueError("Wait for Pi-hole Sync to finish.")
+            if not cfg["pihole"]:
+                plugin.reviewed = None
             if jobs.active and any(
                 old[k] != cfg[k]
                 for k in (
@@ -335,6 +367,7 @@ def create(directory_path=None, password=None, scheduler=False):
                     "service_devices",
                     "service_checks",
                     "ping",
+                    "reverse_dns",
                     "telnet",
                     "ssh",
                     "rdp",
@@ -407,7 +440,16 @@ def create(directory_path=None, password=None, scheduler=False):
         fmt, columns = data.get("format", "csv"), data.get("columns")
         with store.open() as db:
             if report == "network":
-                return transfer.network_file(reachability.network(db), fmt, columns, data.get("subnet"))
+                run = data.get("run")
+                snapshot = network_history.read(db, run) if run is not None else None
+                hosts = snapshot["hosts"] if snapshot else network_history.current(db, plugin)
+                if "addresses" in data:
+                    addresses = data["addresses"]
+                    if not isinstance(addresses, list) or not all(isinstance(a, str) for a in addresses):
+                        raise ValueError("Select network addresses.")
+                    selected_ips = set(addresses)
+                    hosts = [h for h in hosts if h["ip"] in selected_ips]
+                return transfer.network_file(hosts, fmt, columns, data.get("subnet"), snapshot)
             if report == "services":
                 if not settings(db)["services"]:
                     abort(404)
@@ -481,11 +523,31 @@ def create(directory_path=None, password=None, scheduler=False):
                 plugin.reserve()
             else:
                 op = data.get("action")
-                if op not in ("refresh", "sync"):
+                if op == "import":
+                    return jsonify(ops=dns_records.imported(data.get("csv")))
+                if op == "review":
+                    return jsonify(plugin.review(db, data))
+                if op not in ("refresh", "commit"):
                     abort(400)
-                plugin.start(op == "sync", data.get("revision"))
+                plugin.start(data)
                 return jsonify(started=True)
         return jsonify(plugin.manage(data))
+
+    @app.get("/api/pihole/records.csv")
+    def matrix_csv():
+        with store.open() as db:
+            if not settings(db)["pihole"]:
+                abort(404)
+            return transfer.matrix_file(plugin.view(db))
+
+    @app.get("/api/pihole/<int:sid>/records")
+    def saved_records(sid):
+        with store.open() as db:
+            if not settings(db)["pihole"]:
+                abort(404)
+            return jsonify(
+                [dns_records.entry(t) for t in sorted(dns_records.triples(plugin._snapshot(db, sid)))]
+            )
 
     @app.get("/api/pihole/<int:sid>.<fmt>")
     def dns_file(sid, fmt):

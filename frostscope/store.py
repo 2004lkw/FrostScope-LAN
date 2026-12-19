@@ -49,8 +49,22 @@ CREATE VIEW IF NOT EXISTS all_service_observations AS
  SELECT * FROM service_observations UNION ALL SELECT * FROM extra_service_observations;
 CREATE TABLE IF NOT EXISTS pings(
  ip TEXT PRIMARY KEY, state TEXT NOT NULL, latency REAL, checked INTEGER NOT NULL, last INTEGER);
+CREATE TABLE IF NOT EXISTS network_history(
+ run INTEGER PRIMARY KEY, ts INTEGER NOT NULL, responding INTEGER NOT NULL, data BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS network_history_time ON network_history(ts,run);
+CREATE TABLE IF NOT EXISTS host_names(
+ ip TEXT PRIMARY KEY, hostname TEXT NOT NULL, state TEXT NOT NULL, checked INTEGER NOT NULL,
+ resolved INTEGER);
+CREATE TABLE IF NOT EXISTS host_seen(
+ ip TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS dns_changes(
+ id INTEGER PRIMARY KEY, ts INTEGER, address TEXT, node TEXT, ops TEXT, state TEXT, message TEXT,
+ before_id INTEGER, after_id INTEGER);
+CREATE TABLE IF NOT EXISTS dns_holds(
+ address TEXT, name TEXT, kind TEXT, value TEXT, PRIMARY KEY(address,name,kind,value));
 CREATE TABLE IF NOT EXISTS dns_snapshots(
  id INTEGER PRIMARY KEY, node TEXT, address TEXT, ts INTEGER, records TEXT, reason TEXT);
+CREATE INDEX IF NOT EXISTS dns_snapshot_server ON dns_snapshots(address,id);
 """
 
 
@@ -103,6 +117,9 @@ def clear_inventory(db):
         "services",
         "extra_services",
         "pings",
+        "host_names",
+        "host_seen",
+        "network_history",
     ):
         db.execute(f"DELETE FROM {table}")
     # Keep the saved interval and allow a full interval before the next scheduled scan.
@@ -306,6 +323,17 @@ def record(db, ip, port, hit, run, miss_limit, ts=None, imported=False):
     return int(new)
 
 
+def add_names(db, items, cfg):
+    """Only join cached reverse names. Reading an inventory never contacts a device."""
+    if not cfg["reverse_dns"]:
+        return
+    known = {r["ip"]: r for r in db.execute("SELECT * FROM host_names")}
+    for item in items:
+        row = known.get(item["ip"])
+        if row and not item.get("excluded"):
+            item.update(hostname=row["hostname"], name_state=row["state"], named_at=row["resolved"])
+
+
 def directory(db):
     from .scope import blocked, ips, ports
 
@@ -318,4 +346,5 @@ def directory(db):
         pair = s["ip"], s["port"]
         s["excluded"] = pair in deny or (s["ip"], None) in deny
         s["monitored"] = not s["excluded"] and s["ip"] in scope and s["port"] in numbers
+    add_names(db, sites, cfg)
     return sites

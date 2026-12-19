@@ -3,9 +3,8 @@
 import hashlib
 import hmac
 import http.client
-import ipaddress
 import json
-import re
+import secrets
 import ssl
 import threading
 import time
@@ -14,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from urllib.parse import urlsplit
 
+from . import dns_records as records
+from .dns_records import parse
 from .pihole_servers import ServerList, candidate, nodes, public
 from .store import app_log, event, get, now, put, rows
 
@@ -27,11 +28,14 @@ class Issue(Exception):
 class API:
     def __init__(self, node):
         self.u = urlsplit(node["address"])
+        self.readonly = node.get("readonly", False)
         self.secret = node.get("password", "") if node.get("auth") == "password" else ""
         self.pin = node.get("fingerprint", "")
         self.sid = None
 
     def call(self, method, path, body=None):
+        if method == "PATCH" and self.readonly:
+            raise Issue("Server is write-protected.")
         u = self.u
         conn = http.client.HTTPConnection(u.hostname, u.port, timeout=5)
         try:
@@ -115,36 +119,12 @@ class API:
         fields = {k: old[k] + delta[k] for k in KEYS if delta[k]}
         self.call("PATCH", "config", {"config": {"dns": fields}})
 
-
-def hostname(value):
-    name = value.strip().lower().removesuffix(".")
-    if len(name) > 253 or not all(re.fullmatch("[a-z0-9_-]{1,63}", part) for part in name.split(".")):
-        raise ValueError
-    return name
-
-
-def parse(dns):
-    result = defaultdict(set)
-    for line in dns["hosts"]:
-        fields = line.split()
-        if len(fields) < 2:
-            raise ValueError
-        addr = ipaddress.ip_address(fields[0])
-        kind = "A" if addr.version == 4 else "AAAA"
-        for name in fields[1:]:
-            result[hostname(name), kind].add(str(addr))
-    for entry in dns["cnameRecords"]:
-        fields = entry.split(",")
-        if len(fields) not in (2, 3):
-            raise ValueError
-        target = hostname(fields[1])
-        if len(fields) == 3:
-            ttl = int(fields[2])
-            if not 0 <= ttl <= 2147483647:
-                raise ValueError
-            target += "," + str(ttl)
-        result[hostname(fields[0]), "CNAME"].add(target)
-    return result
+    def replace(self, old, updated):
+        if self.read() != old:
+            raise Issue("Records changed since review. Refresh and review again.")
+        fields = {key: updated[key] for key in KEYS if old[key] != updated[key]}
+        if fields:
+            self.call("PATCH", "config", {"config": {"dns": fields}})
 
 
 def merge(live):
@@ -207,6 +187,7 @@ class Plugin:
         self.store = store
         self.lock = threading.Lock()
         self.servers = ServerList(store.path.parent)
+        self.reviewed = None
 
     def configured(self):
         saved = self.servers.read()
@@ -229,13 +210,7 @@ class Plugin:
         result["backups"] = rows(
             db, "SELECT id,node,address,ts,reason FROM dns_snapshots ORDER BY id DESC LIMIT 160"
         )
-        for n in result.get("nodes", []):
-            snap = db.execute(
-                "SELECT id,ts FROM dns_snapshots WHERE address=? ORDER BY id DESC LIMIT 1",
-                (n["address"],),
-            ).fetchone()
-            if snap:
-                n["last"] = dict(snap)
+        records.populate(db, result)
         return result
 
     def reserve(self):
@@ -267,6 +242,7 @@ class Plugin:
                 updated.append(node)
                 updated.sort(key=lambda n: n["slot"])
             with self.store.open(True) as db:
+                self.reviewed = None
                 self.servers.write(updated)
                 put(db, "dns_result", {})
                 app_log(db, "Pi-hole server removed." if action == "remove" else "Pi-hole server saved.")
@@ -274,82 +250,187 @@ class Plugin:
         finally:
             self.lock.release()
 
-    def start(self, apply, revision=None):
+    def review(self, db, data):
+        self.reserve()
+        try:
+            self.reviewed = None
+            view = self.view(db)
+            if not view.get("revision") or view["revision"] != data.get("revision"):
+                raise ValueError("Server list changed. Refresh before reviewing.")
+            changes = records.plans(view, data)
+            for plan in changes:
+                if plan["online"]:
+                    records.modify(self._snapshot(db, plan["backup"]), plan["ops"])
+            token = secrets.token_urlsafe(32)
+            sources = (
+                {n["address"]: n["last"]["id"] for n in view["nodes"] if n["online"]}
+                if data["mode"] == "sync"
+                else {}
+            )
+            self.reviewed = (token, time.monotonic() + 300, view["revision"], changes, sources)
+            return {"token": token, "plans": changes}
+        finally:
+            self.lock.release()
+
+    @staticmethod
+    def _snapshot(db, sid):
+        row = db.execute("SELECT records FROM dns_snapshots WHERE id=?", (sid,)).fetchone()
+        if not row:
+            raise ValueError("Missing backup. Refresh records and review again.")
+        return json.loads(row["records"])
+
+    def start(self, data):
         self.reserve()
         try:
             servers, current = self.configured()
-            if revision is not None and revision != current:
+            if data.get("revision") != current:
                 raise ValueError("The server list changed. Reload Pi-hole Sync before continuing.")
             if not servers:
                 raise ValueError("Add a server in Pi-hole Sync first.")
-            if apply and len(servers) < 2:
-                raise ValueError("Sync requires at least two Pi-hole servers.")
-            threading.Thread(target=self._job, args=(servers, apply), daemon=True).start()
+            plans = []
+            sources = {}
+            if data["action"] == "commit":
+                if (
+                    not self.reviewed
+                    or self.reviewed[0] != data.get("token")
+                    or time.monotonic() > self.reviewed[1]
+                    or self.reviewed[2] != current
+                ):
+                    raise ValueError("This review expired. Review the changes again.")
+                plans, sources = self.reviewed[3:]
+            elif data["action"] != "refresh":
+                raise ValueError("Review changes before committing.")
+            self.reviewed = None
+            threading.Thread(target=self._job, args=(servers, plans, sources), daemon=True).start()
         except Exception:
             self.lock.release()
             raise
 
-    def _job(self, servers, apply):
+    def _queue(self, db, plan):
+        """Persist intent before any API writes, including offline deletions."""
+        addr = plan["address"]
+        ops = plan["ops"]
+        if plan["retry"]:
+            db.execute("UPDATE dns_changes SET state='superseded' WHERE id=?", (plan["retry"],))
+        for op in ops:
+            if op["action"] == "delete":
+                db.execute("INSERT OR IGNORE INTO dns_holds VALUES(?,?,?,?)", (addr, *records.key(op)))
+        plan["id"] = db.execute(
+            """INSERT INTO dns_changes(ts,address,node,ops,state,message)
+            VALUES(?,?,?,?,'pending',?)""",
+            (
+                now(),
+                addr,
+                plan["node"],
+                json.dumps(ops),
+                "Unverified. Refresh and review before retrying.",
+            ),
+        ).lastrowid
+
+    def _apply(self, node, plan, old, stat, source_changed):
+        if node.get("readonly") or node["address"] != plan["address"]:
+            raise Issue("Server is write-protected or changed.")
+        if not plan["online"] or old is None:
+            raise Issue("Offline during review or commit. Refresh, then review the pending change.")
+        with self.store.open() as db:
+            if source_changed or old != self._snapshot(db, plan["backup"]):
+                raise Issue("Records changed since review. Refresh and review again.")
+        updated = records.modify(old, plan["ops"])
+        if updated != old:
+            with API(node) as client:
+                client.replace(old, updated)
+            # FTL may restart. Repeat only the verification reads, never a write.
+            for delay in (2, 2, 4, 6):
+                time.sleep(delay)
+                data, error = fetch(node)
+                if data is not None and parse(data) == parse(updated):
+                    updated = data
+                    break
+            else:
+                raise Issue("Write not verified. Refresh before retrying. " + error)
+        with self.store.open(True) as db:
+            sid = save(db, node, updated, "After commit")
+            db.execute(
+                "UPDATE dns_changes SET state='verified',message=?,after_id=? WHERE id=?",
+                ("Verified" if plan["ops"] else "Already matched", sid, plan["id"]),
+            )
+            for op in plan["ops"]:
+                if op["action"] == "add":
+                    db.execute(
+                        "DELETE FROM dns_holds WHERE address=? AND name=? AND kind=? AND value=?",
+                        (node["address"], *records.key(op)),
+                    )
+        stat.update(backup=sid, count=len(records.triples(updated)), verified=len(plan["ops"]))
+        return updated
+
+    def _job(self, servers, plans, sources):
         try:
-            label = "Pi-hole Sync" if apply else "DNS comparison"
+            label = "Pi-hole commit" if plans else "DNS comparison"
             with self.store.open(True) as db:
                 app_log(db, f"{label} started for {len(servers)} servers.")
+                for plan in plans:
+                    self._queue(db, plan)
             with ThreadPoolExecutor(max_workers=4) as pool:
                 reads = list(pool.map(fetch, servers))
+            report = {
+                "time": now(),
+                "generation": secrets.token_hex(8),
+                "applied": bool(plans),
+                "results": {},
+            }
             live = {}
-            report = {"time": now(), "applied": apply, "results": {}}
+            targets = {p["address"]: p for p in plans}
             with self.store.open(True) as db:
-                for n, (records, error) in zip(servers, reads):
-                    addr = n["address"]
+                for node, (dns, error) in zip(servers, reads):
+                    addr = node["address"]
                     stat = report["results"][addr] = {"error": error}
-                    if records is not None:
-                        live[addr] = records
-                        stat["backup"] = save(db, n, records, "Before sync" if apply else "Download")
-                        stat["count"] = sum(len(x) for x in records.values())
-            delta, report["conflicts"] = merge(live)
-            for n in servers:
-                a = n["address"]
-                if a not in live:
+                    if dns is None:
+                        continue
+                    live[addr] = dns
+                    stat["backup"] = save(
+                        db, node, dns, "Before commit" if addr in targets else "Download"
+                    )
+                    stat["count"] = len(records.triples(dns))
+                    if addr in targets:
+                        db.execute(
+                            "UPDATE dns_changes SET before_id=? WHERE id=?",
+                            (stat["backup"], targets[addr]["id"]),
+                        )
+                source_changed = any(
+                    live.get(a) != self._snapshot(db, sid) for a, sid in sources.items()
+                )
+            for node in servers:
+                addr = node["address"]
+                if addr not in targets:
                     continue
-                info = report["results"][a]
-                info["additions"] = delta[a]
-                amount = sum(map(len, delta[a].values()))
-                if not apply or not amount:
-                    continue
+                stat = report["results"][addr]
+                plan = targets[addr]
                 try:
-                    with API(n) as client:
-                        client.add(live[a], delta[a])
-                    # Pi-hole can restart FTL shortly after a successful configuration
-                    # change. Wait for a fresh read before moving to the next server.
-                    # Do not replay a write when its outcome is uncertain.
-                    for delay in (2, 2, 4, 6):
-                        time.sleep(delay)
-                        data, error = fetch(n)
-                        if data is not None and all(
-                            set(live[a][k] + delta[a][k]) <= set(data[k]) for k in KEYS
-                        ):
-                            break
-                    else:
-                        raise Issue("Write not verified. Compare before retrying. " + error)
-                    with self.store.open(True) as db:
-                        save(db, n, data, "After sync")
-                    info["added"] = amount
-                    info["count"] = sum(len(x) for x in data.values())
-                except Issue as e:
-                    info["error"] = str(e)
+                    live[addr] = self._apply(node, plan, live.get(addr), stat, source_changed)
+                except Issue as exc:
+                    stat["error"] = str(exc)
                 except Exception:
-                    info["error"] = "Write unverified. Refresh and compare before retrying."
+                    stat["error"] = "Change unverified. Refresh and compare before retrying."
+                if stat["error"]:
+                    with self.store.open(True) as db:
+                        db.execute(
+                            "UPDATE dns_changes SET message=? WHERE id=?", (stat["error"], plan["id"])
+                        )
+            _, report["conflicts"] = merge(live)
+            verified = sum(s.get("verified", 0) for s in report["results"].values())
+            errors = sum(bool(s["error"]) for s in report["results"].values())
+            summary = (
+                f"{len(live)} of {len(servers)} read · {verified} changes verified · "
+                f"{len(report['conflicts'])} conflicts · {errors} errors"
+            )
             with self.store.open(True) as db:
                 put(db, "dns_result", report)
-                added = sum(s.get("added", 0) for s in report["results"].values())
-                errors = sum(bool(s.get("error")) for s in report["results"].values())
-                summary = (
-                    f"{len(live)} of {len(servers)} read · {added} additions verified · "
-                    f"{len(report['conflicts'])} conflicts"
-                )
                 event(db, None, label, summary)
-                level = "warning" if errors or report["conflicts"] else "info"
-                app_log(db, f"{label} finished. {summary} · {errors} errors", level)
+                app_log(
+                    db,
+                    f"{label} finished. {summary}",
+                    "warning" if errors or report["conflicts"] else "info",
+                )
         except Exception:
             with self.store.open(True) as db:
                 app_log(db, "Pi-hole operation interrupted. Review backups before retrying.", "error")

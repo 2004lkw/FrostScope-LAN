@@ -39,6 +39,7 @@ class CalendarTests(unittest.TestCase):
 
 class SettingsTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("frostscope.names.lookup", return_value=""))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.app = create(tmp.name, "demo-local-passphrase")

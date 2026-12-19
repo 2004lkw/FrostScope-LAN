@@ -76,6 +76,7 @@ class LocalHTTP(unittest.IsolatedAsyncioTestCase):
 
 class DirectoryTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("frostscope.names.lookup", return_value=""))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = tmp.name

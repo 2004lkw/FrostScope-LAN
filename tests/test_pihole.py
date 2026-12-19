@@ -76,7 +76,7 @@ class SyncTests(unittest.TestCase):
                 patch.object(pihole, "fetch", side_effect=fake),
                 patch.object(pihole, "API") as client,
             ):
-                plugin.start(True)
+                plugin.start({"action": "refresh", "revision": "stack"})
                 self.assertTrue(plugin.lock.acquire(timeout=5))
                 plugin.lock.release()
                 client.assert_not_called()

@@ -1,16 +1,22 @@
-# FrostScope v0.4.0
+# FrostScope v0.5.0
 
-## Manage servers inside Pi-hole Sync
+## Full network and 30-day history
 
-- Enable **Settings → Plugins → Pi-hole Sync** and save. Open **Tools → Pi-hole Sync → Add server**. Add, test, edit or remove up to 16 Pi-hole v6 servers without editing Portainer.
-- Choose **Password** or **No authentication** per server. No username is needed. Anonymous mode works when the server already allows it. FrostScope leaves the server's sign-in settings alone.
-- **Test connection** checks DNS read access without changing records. **Fetch & compare** saves downloads. **Sync now** appears when two or more servers are configured and requires write access.
-- Turning the plugin off hides it from Tools and blocks access to its page, API and downloads. Turning it on again restores the server list and saved DNS copies.
+- Open **Full network** for a searchable list of IPs, custom names, reverse DNS, cached Pi-hole names, ping, websites, services and first/last sightings.
+- Pick **30-day history** on the list or map to revisit a completed scan and export its results. History begins with the first completed scan on this release.
+- Reverse DNS uses the container’s resolver for responding IPs. Turn it off under **Settings → Network scope**. Discovery never writes to DNS.
+- Ping permission failures now show as **Unavailable**. Settings shows whether the container can open an echo socket. Hover previews are labeled as page excerpts.
+
+## Pi-hole Sync
+
+- Use **Fetch & compare** to see each local record across all registered Pi-hole v6 servers. Compare conflicts and see the last known records on offline servers.
+- Stage additions, edits, deletions or a CSV import. Pick destinations, review changes for each server, then commit. **Sync missing** uses the same review step. Protect individual servers with **Read only**.
+- Open **Backups & history** to download copies, restore a record or review pending changes. Offline changes require an explicit retry. Additive sync skips held deletions.
 
 ## Upgrade
 
-Back up the database. When jobs finish, choose **Settings → Updates → Check for updates → Update now** and sign in after restart. Automatic updates can install while idle. The existing Docker image and stack can stay in place.
+Back up the database and your data volume. When jobs finish, choose **Settings → Updates → Check for updates → Update now**. Sign in after the restart. Automatic updates can install while idle. Existing Pi-hole servers and the application data volume stay in place.
 
-FrostScope reads any existing stack entries until you save or remove a server. That first edit moves the active list into the persistent volume. Keep a protected backup of the full volume, which holds both the encrypted list and its key. Database downloads exclude both files. HTTP connections send credentials unencrypted.
+The new Compose files limit unprivileged ping sockets to group 10001 in FrostScope’s own network namespace. Existing stacks with working ping need no Docker changes. If ping is blocked, follow the [container permission guide](https://github.com/2004lkw/FrostScope-LAN#container-ping-permission). In-app updates cannot change Docker settings.
 
-See the [Pi-hole Sync guide](https://github.com/2004lkw/FrostScope-LAN#pi-hole-sync) for setup, migration and write permissions. For a new installation, use the [Portainer guide](https://github.com/2004lkw/FrostScope-LAN#installation).
+See the [installation guide](https://github.com/2004lkw/FrostScope-LAN#installation) or [Pi-hole Sync guide](https://github.com/2004lkw/FrostScope-LAN#pi-hole-sync).

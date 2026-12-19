@@ -6,7 +6,7 @@ import socket
 from ipaddress import IPv4Address
 
 from . import catalog, scope
-from .store import event, now, rows, settings
+from .store import add_names, event, now, rows, settings
 
 POSITIVE = {"open", "responded"}
 
@@ -63,6 +63,7 @@ def results(db, kind="all", availability="all"):
             item["protocol"] = catalog.label(item["kind"])
             item["transport"] = catalog.transport(item["kind"])
             selected.append(item)
+    add_names(db, selected, cfg)
     return dict(
         devices=len(devices(db, cfg)) if kind == "all" else len(checked),
         checkedDevices=len(checked),

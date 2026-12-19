@@ -71,7 +71,11 @@ def candidate(servers, data):
             password = old.get("password", "")
         if not password:
             raise ValueError("Enter a password for this address or choose No authentication.")
+    protected = data.get("readonly", old.get("readonly", False))
+    if type(protected) is not bool:
+        raise ValueError("Invalid server permission.")
     return dict(
+        readonly=protected,
         slot=slot,
         node=name.strip() or f"Pi-hole {slot}",
         address=address,
@@ -106,7 +110,10 @@ def nodes():
 
 
 def public(server):
-    return {k: server[k] for k in ("slot", "node", "address", "auth", "fingerprint") if k in server}
+    result = {k: server[k] for k in ("slot", "node", "address", "auth", "fingerprint") if k in server}
+    if server.get("readonly"):
+        result["readonly"] = True
+    return result
 
 
 class ServerList:

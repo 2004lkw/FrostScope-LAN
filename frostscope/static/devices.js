@@ -1,0 +1,153 @@
+"use strict";
+
+let snapshot=null, historyPage=[], historyBefore=[], historyDate="", networkNets=[];
+let deviceFilter={subnet:"all",status:"known",term:"",limit:100};
+
+const privacyKey=()=>[db.settings.pihole,db.settings.reverse_dns].join();
+const pingOn=()=>snapshot?snapshot.ping:db.settings.ping;
+const servicesOn=()=>snapshot?snapshot.services:db.settings.services;
+const reverseLabel=h=>h.hostname?`<small class="dnsName" title="Last resolved ${esc(date(h.named_at))}">${esc(h.hostname)}${h.name_state==="resolved"?"":" · cached"}</small>`:"";
+const siteAt=w=>snapshot?w:find(w.id);
+const webAt=(s,text)=>snapshot?`<a class="external" href="${esc(s.landing||s.url)}" target="_blank" rel="noopener noreferrer">${esc(text)}${icon("open",14)}</a>`:endpoint(s,text);
+const knownHost=h=>h.status==="Responding" || h.last_seen || h.hostname || h.dns_aliases?.length || h.labels?.length;
+const dnsOnly=h=>h.status!=="Responding" && !!(h.hostname || h.dns_aliases?.length);
+const runPings=r=>!r.pings?"—":r.pings===r.ping_errors?"Unavailable":
+  `${num(r.replies)} / ${num(r.pings-r.ping_errors)}${r.ping_errors?`<small>${num(r.ping_errors)} unavailable</small>`:""}`;
+
+function pingWarning(selected){
+  if(!pingOn())return "";
+  if(!snapshot && db.pingInfo && !db.pingInfo.ready)
+    return `<p class="networkAlert">${esc(db.pingInfo.message)}</p>`;
+  const failed=selected.filter(h=>h.ping==="unavailable").length;
+  if(!failed)return "";
+  return `<p class="networkAlert">Ping was unavailable for ${num(failed)} ${failed===1?"address":"addresses"} at last check.${snapshot?"":" The ICMP socket is available now."}</p>`;
+}
+
+async function loadNetwork(){
+  const current=snapshot;
+  const items=current?current.hosts:await api("network");
+  if(!db||snapshot!==current)return;
+  hosts=new Map(items.map(h=>[h.ip,h]));
+  networkNets=[...new Set(items.map(h=>subnetOf(h.ip)))];
+  if(!networkNets.includes(mapSubnet))mapSubnet="all";
+  if(!networkNets.includes(deviceFilter.subnet))deviceFilter.subnet="all";
+}
+
+function networkActions(){
+  return `<div class="row wrap">${btn("devices-history","30-day history","history")}
+    ${btn("export-network","Export","download")}</div>`;
+}
+
+function snapshotBar(){
+  return snapshot?`<div class="panel snapshotBar">
+    <div>${icon("history")} <b>${esc(date(snapshot.ts))}</b> · ${esc(snapshot.mode)} scan #${snapshot.run}
+    ${["targeted","services"].includes(snapshot.mode)?"<small>Includes earlier results for addresses and ports outside this scan.</small>":""}</div>
+    ${btn("devices-live","Back to live","sync")}</div>`:scanProgress();
+}
+
+const dayKey=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+async function showHistory(){
+  const params=new URLSearchParams();
+  if(historyDate){
+    const end=new Date(historyDate+"T00:00:00");
+    end.setDate(end.getDate()+1);
+    params.set("until",Math.floor(end.getTime()/1000));
+  }
+  if(historyBefore.length)params.set("before",historyBefore.at(-1));
+  const entries=await api("network/history?"+params);
+  historyPage=entries.slice(0,100);
+  showDialog("30-day network history",`<div class="section wrap">
+    <label>Scans through<input id="historyDate" type="date" max="${dayKey(new Date())}"
+       min="${dayKey(new Date(Date.now()-30*86400000))}" value="${historyDate}"></label>
+    ${btn("devices-live","Live view","sync")}</div>
+    <div class="savedScans">${historyPage.map(s=>`<button type="button" data-do="devices-open" data-id="${s.run}">
+        <span><b>${esc(date(s.ts))}</b><small class="capitalize">${esc(s.mode)} · #${s.run}</small></span>
+        <span>${num(s.responding)} responding</span>${icon("arrow")}</button>`).join("")||
+        "<p>No saved views for this period. Snapshots start with the first completed scan after the update.</p>"}</div>
+    <div class="row wrap">${historyBefore.length?btn("devices-newer","Newer","back"):""}
+    ${entries.length>100?btn("devices-older","Older","arrow"):""}</div>`);
+}
+
+async function deviceAction(op,id){
+  if(op==="devices-history"){historyDate=dayKey(new Date());historyBefore=[];return showHistory()}
+  if(op==="devices-older"){historyBefore.push(historyPage.at(-1).run);return showHistory()}
+  if(op==="devices-newer"){historyBefore.pop();return showHistory()}
+  if(op==="devices-more"){deviceFilter.limit+=100;return deviceRows()}
+  if(op==="devices-open"||op==="devices-live"){
+    snapshot=op==="devices-live"?null:await api("network/history/"+id);
+    if(snapshot)snapshot.privacy=privacyKey();
+    $("#modal").close();
+    if(!["devices","network"].includes(page))return go("devices");
+    await render(true);
+  }
+}
+
+function selectedDevices(){
+  return [...hosts.values()].filter(h=>deviceFilter.subnet==="all" || subnetOf(h.ip)===deviceFilter.subnet);
+}
+function filteredDevices(){
+  const {term,status}=deviceFilter;
+  const test={known:knownHost,online:h=>h.status==="Responding",dns:dnsOnly,
+    historical:h=>h.last_seen && h.status!=="Responding",silent:h=>h.status==="No response",
+    unknown:h=>h.status==="Unknown",excluded:h=>h.excluded,all:()=>true};
+  return selectedDevices().filter(test[status]).filter(h=>!term || [
+    h.ip,h.hostname,...(h.labels||[]),...(h.categories||[]),...(h.dns_aliases||[]),
+    ...h.web.flatMap(w=>[w.port,siteAt(w)?.title]),...h.services.flatMap(s=>[s.port,s.name])
+  ].join(" ").toLowerCase().includes(term.toLowerCase().trim()));
+}
+
+function deviceRows(){
+  const matched=filteredDevices();
+  $("#deviceCount").textContent=`${num(matched.length)} ${matched.length===1?"address":"addresses"}`;
+  $("#deviceRows").innerHTML=!matched.length?empty("No matching addresses","Change your search or select All addresses."):
+    `<div class="tablebox"><table class="deviceTable"><thead><tr>
+      <th>IP address</th><th>Custom name</th><th>DNS names</th><th>Status</th><th>Ping</th><th>Websites</th>
+      ${servicesOn()?"<th>Services</th>":""}<th>Last seen</th></tr></thead><tbody>
+      ${matched.slice(0,deviceFilter.limit).map(h=>{
+        const web=h.web.map(siteAt).filter(Boolean);
+        const local=(h.dns_aliases||[]).filter(n=>n!==h.hostname);
+        return `<tr><td>${btn("network-host",h.ip,null,"mono quiet ipLink",h.ip)}</td>
+          <td><b>${esc(h.labels?.join(" · ")||"—")}</b><small>${esc(h.categories?.join(" · "))}</small></td>
+          <td>${reverseLabel(h)}${local.length?`<small title="Saved Pi-hole records">${esc(local.join(" · "))}</small>`:""}${!local.length&&!h.hostname?"—":""}</td>
+          <td><span class="pill ${h.status==="Responding"?"online":""}"><i></i>${esc(h.status)}</span></td>
+          <td>${esc(pingLabel(h))}</td>
+          <td>${web.map(s=>webAt(s,String(s.port))).join(" ")||"—"}</td>
+          ${servicesOn()?`<td>${h.services.map(s=>`<small>${esc(s.name)} · ${s.port}</small>`).join("")||"—"}</td>`:""}
+          <td title="${esc(date(h.last_seen))}">${snapshot?esc(date(h.last_seen)):esc(age(h.last_seen))}</td></tr>`;
+      }).join("")}</tbody></table></div>
+      ${matched.length>deviceFilter.limit?btn("devices-more","Show more addresses","plus"):""}`;
+}
+
+async function devicesView(){
+  await loadNetwork();
+  const inScope=selectedDevices();
+  const available=inScope.filter(h=>!h.excluded);
+  const count=f=>available.filter(f).length;
+  const responding=count(h=>h.status==="Responding");
+  const counts=[["Responding",responding],["With DNS names",count(h=>h.hostname||h.dns_aliases?.length)],
+    ["Web hosts",count(h=>h.web.length)],...(servicesOn()?[["Service hosts",count(h=>h.services.length)]]:[])];
+  const choices={known:"All known devices",online:"Responding",dns:"DNS without response",historical:"Previously seen",
+    silent:"No response",unknown:"Unknown",excluded:"Excluded",all:"All addresses"};
+  return heading("Full network",`${num(available.length)} in scope · ${available.length?Math.round(100*responding/available.length):0}% responding`,networkActions())+snapshotBar()+
+    `<section class="panel hostMetrics">${counts.map(([label,value])=>`<div><small>${label}</small><b>${num(value)}</b></div>`).join("")}</section>
+    ${pingWarning(inScope)}
+    <div class="toolbar"><div class="search">${icon("search")}<input id="deviceSearch" type="search" aria-label="Search devices"
+        placeholder="Search IP, name, service or port" value="${esc(deviceFilter.term)}"></div>
+      <select id="deviceNet" aria-label="Subnet">${subnetOptions(deviceFilter.subnet,networkNets)}</select>
+      <select id="deviceStatus" aria-label="Device status">${Object.entries(choices).map(([k,v])=>opt(k,v,deviceFilter.status)).join("")}</select></div>
+      <div class="section"><h2>Devices <small id="deviceCount"></small></h2>
+        <a href="#network" id="openMap">Network map ${icon("arrow",15)}</a></div>
+      <div id="deviceRows"></div>`;
+}
+
+document.addEventListener("input",e=>{
+  if(e.target.id==="deviceSearch"){deviceFilter.term=e.target.value;deviceFilter.limit=100;deviceRows()}
+});
+document.addEventListener("change",e=>{
+  if(e.target.id==="deviceNet"){deviceFilter.subnet=e.target.value;deviceFilter.limit=100;render(true).catch(problem)}
+  if(e.target.id==="deviceStatus"){deviceFilter.status=e.target.value;deviceFilter.limit=100;deviceRows()}
+  if(e.target.id==="historyDate"){historyDate=e.target.value;historyBefore=[];showHistory().catch(problem)}
+});
+document.addEventListener("click",e=>{
+  if(e.target.closest("#openMap"))mapSubnet=deviceFilter.subnet;
+});

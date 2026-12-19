@@ -23,6 +23,7 @@ DEFAULTS = {
     "pihole": False,
     "services": False,
     "ping": True,
+    "reverse_dns": True,
     "service_devices": "",
     "service_checks": {},
     "ssh": 22,

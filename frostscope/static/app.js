@@ -5,6 +5,7 @@ const num=v=>Number(v).toLocaleString();
 const date=v=>v?new Date(v*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Never";
 const age=v=>{let d=Math.max(0,Date.now()/1000-v);return !v?"Never":d<60?"Just now":d<3600?Math.floor(d/60)+" min ago":d<86400?Math.floor(d/3600)+" hr ago":Math.floor(d/86400)+" days ago"};
 const paths={
+ devices:"M3 4h18v12H3zM8 20h8M12 16v4M6 8h2m3 0h7M6 12h2m3 0h7",
  logs:"M4 3h16v18H4zM8 8h8M8 12h8M8 16h4",
  network:"M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h6v6h-6z",
  home:"M3 10 12 3l9 7v11h-6v-8H9v8H3Z",sites:"M3 4h18v16H3ZM3 9h18M6 6.5h.1M9 6.5h.1",
@@ -79,6 +80,7 @@ function resetDialog(){
     </form>`);
 }
 function lock(){
+  resetDNS();hosts.clear();snapshot=null;historyPage=[];$("#page").replaceChildren();$("#modal").replaceChildren();
   db=null;$("#app").hidden=true;$("#access").hidden=false;$("#modal").close();hidePreview();$("#login input:enabled").focus();
 }
 async function api(path,data,file=false){
@@ -104,7 +106,7 @@ function showDialog(title,contents){
 function sidebar(){
   const links=[...(db.settings.homepage?[["home","Home"]]:[]),["sites","Websites"],
     ...(db.settings.services?[["services","Services","Ports on known devices"]]:[]),
-    ["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
+    ["devices","Full network"],["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
     ["scan","Targeted scan"],...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[])];
   const nav=([k,t,hint])=>`<a href="#${k}" class="${page===k?"sel":""}">${icon(k)}${hint?`<span>${t}<span class="navHint">${hint}</span></span>`:t}${k==="sites"?`<small>${db.sites.filter(s=>s.state==="online"&&!s.excluded).length}</small>`:""}</a>`;
   $("#sidebar").innerHTML=`<div class="brand"><img src="/assets/mark.svg" alt="">FrostScope</div><nav>
@@ -128,7 +130,8 @@ function responseCounts(r,details=false){
   }
   if(r.pings){
     const replies=count(r.replies,"ping reply","ping replies");
-    counts.push(details?`${replies} from ${count(r.pings,"check")}`:replies);
+    const completed=r.pings-(r.ping_errors||0);
+    if(completed)counts.push(details?`${replies} from ${count(completed,"check")}`:replies);
     if(r.ping_errors)counts.push(`Ping unavailable for ${count(r.ping_errors,"address","addresses")}`);
   }
   return counts.join(" · ");
@@ -172,7 +175,7 @@ function controls(s){
   return `<div class="actions">${btn("favorite",s.favorite?"Remove favorite":"Add favorite","star","only quiet "+(s.favorite?"gold":""),s.id)}${btn("detail","View details","detail","only quiet",s.id)}${btn("exclude",s.excluded?"Resume checks":"Do not scan again","ban","only quiet "+(s.excluded?"red":""),s.id)}</div>`;
 }
 function card(s,fav=false){
-  return `<article data-key="${s.id}" draggable="${fav}" class="card"><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}${s.label?`<small class="named">${esc(s.label)}</small>`:""}<small title="${esc(addressOf(s))}">${esc(addressOf(s))}</small></div></div><div class="section">${badge(s)}${controls(s)}</div></article>`;
+  return `<article data-key="${s.id}" draggable="${fav}" class="card"><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}${s.label?`<small class="named">${esc(s.label)}</small>`:""}<small title="${esc(addressOf(s))}">${esc(addressOf(s))}</small>${reverseLabel(s)}</div></div><div class="section">${badge(s)}${controls(s)}</div></article>`;
 }
 function matchesStatus(s,filter){
   return !filter||filter===stateOf(s)||(filter==="online"&&s.state==="online"&&!s.excluded)||
@@ -183,7 +186,7 @@ function matchesStatus(s,filter){
 function results(){
   const term=query.toLowerCase().trim();
   visible=db.sites.filter(s=>{
-    return matchesStatus(s,filter)&&(!net||s.ip.startsWith(net+"."))&&[s.ip,s.port,s.url,s.landing,s.label,s.notes,s.title,s.category,s.code,s.landing_code,s.landing_mime].join(" ").toLowerCase().includes(term);
+    return matchesStatus(s,filter)&&(!net||s.ip.startsWith(net+"."))&&[s.ip,s.hostname,s.port,s.url,s.landing,s.label,s.notes,s.title,s.category,s.code,s.landing_code,s.landing_mime].join(" ").toLowerCase().includes(term);
   });
   visible.sort((a,b)=>sort==="label"?(a.label||"\uffff").localeCompare(b.label||"\uffff",undefined,{numeric:true}):sort==="name"?nameOf(a).localeCompare(nameOf(b),undefined,{numeric:true}):sort==="ip"?sortIp(a.ip)-sortIp(b.ip)||a.port-b.port:sort==="port"?a.port-b.port:b[sort]-a[sort]);
   $("#count").textContent=`${num(visible.length)} ${visible.length===1?"endpoint":"endpoints"}`;
@@ -192,7 +195,7 @@ function results(){
     `<div class="tablebox"><table><thead><tr><th>Website</th><th>Custom name</th><th>Address</th><th>State</th><th>HTTP</th><th>Last seen</th><th></th></tr></thead><tbody>${visible.map(s=>`<tr>
     <td><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}<small>${esc(s.category||(isRedirect(s)&&!s.landing?"Destination unverified":s.landing_mime||s.mime)||s.url.split(":")[0].toUpperCase())}</small></div></div></td>
     <td class="customName"><a href="#site/${s.id}" title="Edit custom name" aria-label="Edit custom name for ${esc(nameOf(s))}">${s.label?esc(s.label):'<span>—</span>'}</a></td>
-    <td class="mono destination" title="${esc(addressOf(s))}">${endpoint(s,addressOf(s))}</td><td>${badge(s)}</td><td><code>${statusOf(s)}</code></td>
+    <td class="mono destination" title="${esc(addressOf(s))}">${endpoint(s,addressOf(s))}${reverseLabel(s)}</td><td>${badge(s)}</td><td><code>${statusOf(s)}</code></td>
     <td title="${esc(date(s.last))}">${age(s.last)}</td><td>${controls(s)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
@@ -200,8 +203,8 @@ function timeline(items){
   return items.length?`<div class="panel timeline">${items.map(e=>`<div class="event"><div><b>${esc(e.kind)}</b> ${e.site?`<a href="#site/${e.site}">${esc(e.ip?e.ip+":"+e.port:"Details")}</a>`:""}<p>${esc(e.message)}</p></div><small>${date(e.ts)}</small></div>`).join("")}</div>`:empty("No changes yet");
 }
 function preview(s,doc){
-  return (doc&&db.settings.previews?`<div class="snapshot"><iframe sandbox="" tabindex="-1" title="Static page preview" srcdoc="${esc(`<!doctype html><meta charset="utf-8"><style>body{font:18px Arial;color:#1f3651;background:white;padding:26px;overflow:hidden;overflow-wrap:anywhere}a{color:#206fce}button,.field{display:block;margin:10px;padding:12px;border:1px solid #b1c3d5;border-radius:5px}header,nav{padding:16px;background:#e3f3ff}table{border-collapse:collapse}td,th{padding:6px;border:1px solid #dee7ef}</style>`+doc)}"></iframe></div>`:
-  `<div class="fallback">${logo(s)}<strong>${esc(nameOf(s))}</strong><small>${statusOf(s)===401?"Sign-in required":"No static page preview"}</small></div>`);
+  return (doc&&db.settings.previews?`<div class="snapshot"><small>Page excerpt</small><iframe sandbox="" tabindex="-1" title="Static page preview" srcdoc="${esc(`<!doctype html><meta charset="utf-8"><style>body{font:18px Arial;color:#1f3651;background:white;padding:26px;overflow:hidden;overflow-wrap:anywhere}a{color:#206fce}button,.field{display:block;margin:10px;padding:12px;border:1px solid #b1c3d5;border-radius:5px}header,nav{padding:16px;background:#e3f3ff}table{border-collapse:collapse}td,th{padding:6px;border:1px solid #dee7ef}</style>`+doc)}"></iframe></div>`:
+  `<div class="fallback">${logo(s)}<strong>${esc(nameOf(s))}</strong><small>${statusOf(s)===401?"Sign-in required":"No page excerpt available"}</small></div>`);
 }
 async function showPreview(link){
   const s=find(link.dataset.site);
@@ -215,7 +218,7 @@ async function showPreview(link){
   const tip=$("#tip");
   tip.innerHTML=`<div class="section"><strong>${esc(nameOf(s))}</strong>${badge(s)}</div>${s.label?`<small class="named">${esc(s.label)}</small>`:""}${preview(s,doc)}
    <div class="mono">${esc(addressOf(s))} · HTTP ${statusOf(s)}${s.latency!=null?` · ${s.latency} ms`:""}</div>
-   <small>Last seen ${esc(date(s.last))}</small>`;
+   ${reverseLabel(s)}<small>Last seen ${esc(date(s.last))}</small>`;
   tip.hidden=false;
   const b=link.getBoundingClientRect();
   tip.style.left=Math.max(8,Math.min(b.left,innerWidth-tip.offsetWidth-12))+"px";
@@ -249,7 +252,7 @@ async function details(s){
     <div class="heading"><div><h1>${esc(nameOf(s))}</h1>${s.label?`<p class="named">${esc(s.label)}</p>`:""}${endpoint(s,s.landing||s.url)}</div>${controls(s)}</div>
     <div class="split"><section class="panel"><div class="section">${badge(s)}${btn("recheck","Check now","scan","",s.id)}</div>
       ${db.settings.previews?preview(s,detail.preview):""}
-      <dl>${[["First seen",date(s.first)],["Last seen",date(s.last)],["Last checked",date(s.checked)],
+      ${reverseLabel(s)}<dl>${[["First seen",date(s.first)],["Last seen",date(s.last)],["Last checked",date(s.checked)],
       ["Last HTTP status",statusOf(s)+" · "+(s.landing_mime||s.mime||"No type")],...(s.landing?[["Original address",s.url],["Original response","HTTP "+s.code]]:[]),["Response time",s.latency==null?"Unknown":s.latency+" ms"],
       ["Successful checks",`${s.successes} of ${s.checks}`],["Scheduled",s.monitored&&db.settings.scheduled&&db.ready?"Yes":"No"]].map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
       ${s.landing?endpoint(s,"Open original address",s.url):isRedirect(s)?"<p>The destination could not be verified. The link opens the original address. Check allowed ports, exclusions and the redirect on the device.</p>":""}
@@ -315,7 +318,7 @@ const checkLabel=state=>({open:"TCP open",closed:"TCP closed",responded:"SNMPv3 
 function serviceRow(s){
   const status=s.responding?"online":s.state==="unknown"?"missing":"";
   const inactive=s.monitored?"":`<small>${s.excluded?"Excluded":"Unmonitored"}</small>`;
-  return `<tr><td class="mono">${esc(s.ip)}</td><td><b>${esc(s.protocol)}</b></td>
+  return `<tr><td class="mono">${esc(s.ip)}${reverseLabel(s)}</td><td><b>${esc(s.protocol)}</b></td>
     <td class="mono">${s.port}/${s.transport}</td>
     <td><span class="pill ${status}"><i></i>${esc(checkLabel(s.state))}</span>${inactive}</td>
     <td>${esc(date(s.first))}</td><td title="${esc(date(s.last))}">${esc(age(s.last))}</td>
@@ -364,6 +367,8 @@ function settingsView(){
   ${area("ports","Web ports and port ranges",c.ports,6)}
   ${area("exclude","Exclude IPs, ranges or IP:port pairs",c.exclude)}
   ${toggle("ping","Ping devices","Send one ICMP echo per address included in the scan.")}
+  ${db.pingInfo?`<small class="${db.pingInfo.ready?"online":"missing"}">${esc(db.pingInfo.message)}</small>`:""}
+  ${toggle("reverse_dns","Reverse DNS","Look up responding IPs through the container’s DNS resolver. Custom names stay separate.")}
   <p>Separate items with commas or line breaks. The saved scope covers ${num(db.addresses)} addresses and ${db.portCount} ports. Only scan networks you manage.</p></section>
   ${schedulePanel(c)}${accessPanel()}</div><div>
   <section class="panel"><h2>Workspace</h2>${toggle("homepage","Personal homepage","Show favorites, an overview and draggable tiles when you sign in.")}${toggle("previews","Hover previews","Cache a text and layout preview of public pages. Turning this off clears previews.")}</section>
@@ -394,10 +399,12 @@ function targeted(){
 function runs(){
   return heading("Scan history","Completed, interrupted and scheduled checks.")+scanProgress()+
   (db.runs.length?`<div class="tablebox"><table><thead><tr><th>Scan</th><th>Status</th><th>Checks</th><th>Web responses</th><th>Service responses</th><th>Ping replies</th><th>New sites</th><th>Duration</th><th></th></tr></thead><tbody>
-  ${db.runs.map(r=>`<tr><td><b class="capitalize">${esc(r.mode)}</b> #${r.id}<small>${date(r.started)}</small></td><td>${esc(r.state)}</td><td>${num(r.done)} / ${num(r.total)}</td><td>${r.mode==="services"?"—":num(r.hits)}</td><td>${r.service_checks?`${num(r.service_hits)} / ${num(r.service_checks)}`:"—"}</td><td>${r.pings?`${num(r.replies)} / ${num(r.pings)}`:"—"}</td><td>${r.mode==="services"?"—":num(r.added)}</td><td>${Math.round((r.ended||Date.now()/1000)-r.started)}s</td><td>${btn("run","Results","detail","",r.id)}</td></tr>`).join("")}</tbody></table></div>`:empty("No scans yet","Run a scan or review the schedule in Settings."));
+  ${db.runs.map(r=>`<tr><td><b class="capitalize">${esc(r.mode)}</b> #${r.id}<small>${date(r.started)}</small></td><td>${esc(r.state)}</td><td>${num(r.done)} / ${num(r.total)}</td><td>${r.mode==="services"?"—":num(r.hits)}</td><td>${r.service_checks?`${num(r.service_hits)} / ${num(r.service_checks)}`:"—"}</td><td>${runPings(r)}</td><td>${r.mode==="services"?"—":num(r.added)}</td><td>${Math.round((r.ended||Date.now()/1000)-r.started)}s</td><td>${btn("run","Results","detail","",r.id)}</td></tr>`).join("")}</tbody></table></div>`:empty("No scans yet","Run a scan or review the schedule in Settings."));
 }
 async function refresh(){
   db=await api("state");
+  if(!db.settings.pihole&&dnsUI.info)resetDNS();
+  if(snapshot && (snapshot.ts<Date.now()/1000-2592000 || snapshot.privacy!==privacyKey()))snapshot=null;
   $("#access").hidden=true;$("#app").hidden=false;
 }
 async function render(keep=false){
@@ -406,12 +413,13 @@ async function render(keep=false){
   hidePreview();
   document.body.classList.remove("menuOpen");
   let [to,id]=location.hash.slice(1).split("/");
-  if(!["home","sites","network","history","settings","activity","runs","logs","site","scan","dns","services"].includes(to)||
+  if(!["home","sites","devices","network","history","settings","activity","runs","logs","site","scan","dns","services"].includes(to)||
     (to==="services"&&!db.settings.services)||(to==="dns"&&!db.settings.pihole)||(to==="home"&&!db.settings.homepage)){
     to=db.settings.homepage?"home":"sites";
   }
   if(page!==to){
-    if(page==="dns"&&$("#dnsServerForm"))$("#modal").close();
+    if(!["devices","network"].includes(to))snapshot=null;
+    if(page==="dns")$("#modal").close();
     if(["sites","history","home"].includes(page))previous=page;
     page=to;
     if(!keep){query=net="";filter=page==="sites"?"online":""}
@@ -419,7 +427,7 @@ async function render(keep=false){
   }
   sidebar();
   const content=page==="logs"?logsView():page==="settings"?settingsView():page==="activity"?heading("Activity","Latest discoveries and status changes.")+timeline(db.events):
-    page==="runs"?runs():page==="site"?await details(find(id)):page==="scan"?targeted():page==="network"?await networkView():page==="services"?await servicesView():page==="dns"?await dns():directoryView(page==="home");
+    page==="runs"?runs():page==="site"?await details(find(id)):page==="scan"?targeted():page==="devices"?await devicesView():page==="network"?await networkView():page==="services"?await servicesView():page==="dns"?await dns():directoryView(page==="home");
   if(token!==renderId)return;
   $("#page").innerHTML=content;
   if(page==="logs")await openLogs(id);
@@ -428,6 +436,7 @@ async function render(keep=false){
     if(id==="services")$("#servicePanel").scrollIntoView({block:"start"});
   }
   if($("#results"))results();
+  if($("#deviceRows"))deviceRows();
 }
 async function reload(){await refresh();await render(true)}
 function go(where){
@@ -444,6 +453,8 @@ async function start(target){
 }
 async function action(b){
   const op=b.dataset.do,id=b.dataset.id,s=find(id);
+  if(op.startsWith("dns-"))return dnsAction(op,id);
+  if(op.startsWith("devices-"))return deviceAction(op,id);
   switch(op){
     case "logout": await api("logout",{});lock();break;
     case "menu":document.body.classList.toggle("menuOpen");break;
@@ -492,13 +503,11 @@ async function action(b){
       const list=await api("runs/"+id);
       const checks=db.settings.services?await api("runs/"+id+"/services"):[];
       showDialog(`Scan #${r.id}`,`<p>${date(r.started)} · ${r.state}</p><pre>${esc(r.ranges)}\n${esc(r.ports)}</pre>
-        <p>${responseCounts(r,true)}</p>${checks.map(x=>`<div class="event"><b>${esc(x.ip)}:${x.port} · ${esc(db.serviceCatalog.find(s=>s.kind===x.kind)?.name||x.kind)} check</b>${esc(checkLabel(x.state))}</div>`).join("")}${list.map(v=>`<div class="event"><a href="#site/${v.site}" data-do="close">${esc(addressOf(v))}</a>${v.code||esc(v.state)}</div>`).join("")}`);
+        <p>${responseCounts(r,true)}</p>${r.snapshot?btn("devices-open","View network at this scan","history","",r.id):""}${checks.map(x=>`<div class="event"><b>${esc(x.ip)}:${x.port} · ${esc(db.serviceCatalog.find(s=>s.kind===x.kind)?.name||x.kind)} check</b>${esc(checkLabel(x.state))}</div>`).join("")}${list.map(v=>`<div class="event"><a href="#site/${v.site}" data-do="close">${esc(addressOf(v))}</a>${v.code||esc(v.state)}</div>`).join("")}`);
       break;
     }
     case "server-add":case "server-edit":case "server-test":case "server-remove":
       await serverAction(op,id);break;
-    case "sync":case "refresh":
-      await api("pihole",{action:op,revision:$("#dnsServers").dataset.revision});await reload();break;
   }
 }
 
@@ -541,8 +550,10 @@ document.addEventListener("submit",async e=>{
       f.reset();$("#modal").close();notice("Passphrase changed");
     }else if(f.id==="inventoryReset"){
       await api("inventory/reset",{confirmation:data.confirmation});
-      f.reset();$("#modal").close();visible=[];filter=net=query=previous="";serviceState="reachable";serviceType="all";
+      f.reset();$("#modal").close();visible=[];snapshot=null;hosts.clear();filter=net=query=previous="";serviceState="reachable";serviceType="all";
       await reload();notice("Inventory and history cleared. Settings and backups kept.");
+    }else if(f.id==="dnsEntry"){
+      await stageEntry(f,data);
     }else if(f.id==="dnsServerForm"){
       await submitServer(f);
     }else if(f.id==="newCheck"){
@@ -583,9 +594,9 @@ setInterval(async()=>{
   if(Date.now()-lastPoll<(db.active||db.pluginBusy?2600:15000))return;
   lastPoll=Date.now();polling=true;
   try{
-    const old=db;await refresh();
+    const old=db,past=snapshot;await refresh();
     sidebar();
-    if((old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id)&&["home","sites","network","history","activity","runs","services"].includes(page)&&
+    if((old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||old.settings.pihole!==db.settings.pihole||old.settings.reverse_dns!==db.settings.reverse_dns||old.pluginBusy&&!db.pluginBusy||past!==snapshot)&&["home","sites","devices","network","history","activity","runs","services"].includes(page)&&
        !document.activeElement.closest?.(".toolbar, .mapToolbar :focus-visible")&&$("#tip").hidden)await render(true);
     if(page==="settings"&&$("#updates")&&!asking&&JSON.stringify(old.updates)!==JSON.stringify(db.updates)){
       $("#updates").innerHTML=updatePanel(db.updates);

@@ -6,13 +6,12 @@ function downloads(id){
 
 function serverCard(n,info){
   const r=info.results?.[n.address];
-  const adds=r?.additions?[...r.additions.hosts,...r.additions.cnameRecords]:[];
   return `<article class="card dnsServer" data-slot="${n.slot}">
     <div class="row"><span class="avatar tint${n.slot%5}">${icon("dns")}</span>
       <div><h3>${esc(n.node)}</h3><small>${esc(n.address)}</small></div></div>
     <small>${n.auth==="none"?"No authentication":"Password"}${n.fingerprint?" · Pinned certificate":""}</small>
-    <p class="${r?.error?"error":""}">${esc(r?.error||(!r?"Awaiting comparison":`${r.count} records · ${r.added??adds.length} ${r.added?"added":"missing"}`))}</p>
-    ${adds.length?`<details><summary>${r.added?"Added":"Proposed"} entries</summary><pre>${esc(adds.join("\n"))}</pre></details>`:""}
+    ${n.readonly?'<span class="pill">Read only</span>':""}
+    <p class="${r?.error?"error":""}">${esc(r?.error||(!r?"Awaiting comparison":`${r.count} records${r.verified?` · ${r.verified} changes verified`:""}`))}</p>
     ${n.last?`<small>Saved ${date(n.last.ts)} · ${downloads(n.last.id)}</small>`:""}
     ${info.busy?"":`<div class="row wrap dnsActions">
       ${btn("server-test","Test","activity","",n.slot)}
@@ -21,30 +20,14 @@ function serverCard(n,info){
   </article>`;
 }
 
-async function dns(){
-  const info=await api("pihole"), nodes=info.nodes;
-  const actions=info.busy?`<span class="pill">Checking servers…</span>`:
-    nodes.length?`<div class="row wrap">${btn("refresh","Fetch & compare","download")}
-    ${nodes.length>1?btn("sync","Sync now","sync","primary"):""}</div>`:"";
-  return heading("Pi-hole Sync","Compare and merge local DNS records across Pi-hole v6 servers.",actions)+`
-    <section id="dnsServers" aria-busy="${info.busy}" data-revision="${esc(info.revision)}">
-      <div class="section"><div><h2>Servers <small>${nodes.length}</small></h2>
-        ${info.time?`<small>Last comparison · ${date(info.time)}</small>`:""}</div>
-        ${info.revision&&!info.busy&&nodes.length<16?btn("server-add","Add server","plus",nodes.length?"":"primary"):""}
-      </div>
-      ${info.error?`<p class="error">${esc(info.error)}</p>`:""}
-      ${info.revision==="stack"?`<p>Using servers from your stack. The first save or removal moves the list into Pi-hole Sync.</p>`:""}
-      ${nodes.length?`<div class="cards">${nodes.map(n=>serverCard(n,info)).join("")}</div>`:
-        info.revision?`<div class="panel dnsEmpty">${icon("dns",30)}<h3>Connect your first Pi-hole</h3>
-          <p>Add a server to download its local DNS records. Add another to compare and sync.</p></div>`:""}
-      ${nodes.length?`<details><summary>How sync works</summary>
-        <p>Fetch & compare saves a copy without changing DNS. Sync now backs up each online server and adds missing A, AAAA and CNAME records in both directions. It skips offline servers and conflicts. Deletions stay local.</p></details>`:""}
-    </section>
-    ${info.time&&nodes.length>1?`<section class="panel"><h2>Conflicts (${info.conflicts?.length||0})</h2>
-      ${(info.conflicts||[]).map(c=>`<details open><summary>${esc(c.name)}</summary>${c.values.map(s=>`<p>${esc(s.address)} · ${esc(s.value)}</p>`).join("")}</details>`).join("")||"<p>No unresolved conflicts reported.</p>"}
-      ${info.conflicts?.length?"<small>Resolve conflicting names in Pi-hole, then compare again.</small>":""}</section>`:""}
-    ${info.backups.length?`<section class="panel dnsDownloads"><h2>Saved DNS downloads</h2><p>Saved copies remain available when a server goes offline or is removed.</p>
-      ${info.backups.map(b=>`<div class="event"><div><b>${esc(b.node)}</b> · ${esc(b.reason)}<small>${date(b.ts)} · ${esc(b.address)}</small></div><div>${downloads(b.id)}</div></div>`).join("")}</section>`:""}`;
+function serverList(info){
+  const nodes=info.nodes;
+  return `<div class="section"><h2>Servers <small>${nodes.length}</small></h2>
+    ${info.revision&&!info.busy&&nodes.length<16?btn("server-add","Add server","plus","primary"):""}</div>
+    ${info.revision==="stack"?`<p>Using servers from your stack. The first save or removal moves the list into Pi-hole Sync.</p>`:""}
+    ${nodes.length?`<div class="cards">${nodes.map(n=>serverCard(n,info)).join("")}</div>`:
+      info.revision?`<div class="panel dnsEmpty">${icon("dns",30)}<h3>Connect your first Pi-hole</h3>
+        <p>Add a server to download its local DNS records. Add another to compare and sync.</p></div>`:""}`;
 }
 
 function serverDialog(n,revision){
@@ -60,6 +43,7 @@ function serverDialog(n,revision){
         <small id="dnsAuthHint"></small>
         <details id="dnsTLS" ${n?.fingerprint?"open":""}><summary>Certificate fingerprint (optional)</summary>
           <label>Verified SHA-256 fingerprint<input name="fingerprint" value="${esc(n?.fingerprint)}" spellcheck="false" autocomplete="off"></label></details>
+        <label class="toggle">Read only<input type="checkbox" name="readonly" ${n?.readonly?"checked":""}></label>
         <p id="dnsTestResult" role="status"></p>
         <div class="row wrap">${btn("server-test","Test connection","activity")}
           <button class="primary">${icon("check")}Save server</button></div>
@@ -89,6 +73,7 @@ async function submitServer(f,test=false){
   const data=Object.fromEntries(new FormData(f)), status=$("#dnsTestResult");
   if(f.dataset.slot)data.slot=Number(f.dataset.slot);
   data.revision=f.dataset.revision;
+  data.readonly=f.elements.readonly.checked;
   data.fingerprint??="";
   data.action=test?"test":"save";
   $("#modalError").textContent="";

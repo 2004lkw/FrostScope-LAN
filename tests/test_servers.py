@@ -80,7 +80,8 @@ class Servers(unittest.TestCase):
         self.command("save", node="Office", address=URL + ":80/admin/", auth="password", password=SECRET)
         info = self.view()
         self.assertEqual(
-            info["nodes"], [dict(slot=1, node="Office", address=URL, auth="password", fingerprint="")]
+            info["nodes"],
+            [dict(slot=1, node="Office", address=URL, auth="password", fingerprint="", online=False)],
         )
         self.command("save", slot=1, node="Kitchen", password="")
         self.assertEqual(self.view()["nodes"][0]["node"], "Kitchen")

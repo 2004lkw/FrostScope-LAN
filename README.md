@@ -23,7 +23,7 @@ HTTP traffic includes your dashboard passphrase, session and directory data with
 
 ### Registry and Compose alternative
 
-Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.4.0`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.4.0 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.5.0`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.5.0 .` followed by `docker compose -f portainer-offline.yaml up -d`.
 
 ### Dashboard sign-in and changing an existing port
 
@@ -52,11 +52,34 @@ Select **Save settings** to complete setup. Automatic scans then begin when due.
 
 Choose **Days & time** to run every 1–365 days at a wall-clock time. Review the time zone before saving. The first run uses the next occurrence of that time. Later runs count calendar days from that first run. Manual checks leave this date intact. A missed run catches up once. A time in a daylight-saving gap moves forward through the gap, and a repeated time runs only once.
 
-## Network map
+## Full network and Network map
 
-Choose **All networks** or one /24. Each 16 × 16 grid runs from .0 to .255, left to right. Only addresses in the configured ranges have selectable cells. Select an address for its latest ping, websites and services. The Web, Services and Ping layers can be shown together. Split colors indicate multiple kinds of response. A filtered response has an outline. Black means the last ping went unanswered and no current web or service result was positive. The longest consecutive stretch is shown for each subnet. An unanswered address may still be in use.
+**Full network** groups results by IP. Choose a subnet or all networks, then search for an IP, name, website, service or port. Select an IP for details. The default view includes responding, previously seen and named addresses. Select **All addresses** for every IP in scope or **DNS without response** to find named addresses with no current positive check.
 
-**Settings → Network scope → Ping devices** is on by default. Full and targeted scans send one ICMP echo per included IP, respecting exclusions. A services-only run limits pings to known devices with selected checks. A ping reply alone never adds a device to the service list. The map keeps the latest observations across restarts. Ping uses an unprivileged [Linux ICMP echo socket](https://www.kernel.org/doc/html/latest/networking/ip-sysctl.html#ip-variables). A host policy that prevents ping shows as unavailable. No extra Docker capabilities are required by the stack.
+**Settings → Network scope → Reverse DNS** uses the container’s resolver for responding addresses, once per IP per scan. A five-second budget limits delays. Deferred addresses get priority later. A failed lookup leaves the last good name labeled as cached. Name changes appear in **Activity**. Custom names stay separate. If you use different DNS servers for different subnets, your resolver needs to route their reverse zones.
+
+With Pi-hole Sync enabled, **Fetch & compare** supplies local names and aliases from registered servers. These can include last known records from an offline server. Names alone never count as a response. Discovery never writes to DNS.
+
+**Network map** shows a 16 × 16 grid per /24. Select a square for details. Toggle Web, Services, Ping and DNS individually. Split colors show multiple responses. A violet outline marks an address with a DNS name. The longest consecutive stretch without a response appears below each grid.
+
+### 30-day history
+
+Choose **30-day history** in either network view. Pick a date and a completed scan to browse the network as it appeared then. Switch views or export a snapshot to CSV or HTML. **Back to live** returns to current results. Targeted and service checks leave other addresses and ports at their last known state. Only completed scans from v0.5.0 onward produce snapshots.
+
+The application compresses these snapshots and expires them after 30 days. Faster schedules use more disk. Existing website, service and scan history and DNS backups keep their separate retention rules. Snapshots omit page previews, credentials and notes. **Clear inventory and history** removes network snapshots as well.
+
+### Container ping permission
+
+**Settings → Network scope → Ping devices** uses an unprivileged [Linux ping socket](https://docs.kernel.org/networking/ip-sysctl.html#ip-variables). A missing `ping` command is normal. A permission failure appears as **Unavailable**. A full or targeted scan sends one echo per included IP. A service check limits pings to known devices selected for that run.
+
+Both stack files include the following under the `frostscope` service for group 10001. For an existing stack, check that it uses its own [Docker network namespace](https://docs.docker.com/reference/cli/docker/container/run/#sysctl) before adding these lines. Keep the named volume and port, then redeploy from Portainer when idle. Avoid applying this to shared or host networking.
+
+```yaml
+    sysctls:
+      net.ipv4.ping_group_range: "10001 10001"
+```
+
+An in-app update cannot change Docker permissions. A new scan refreshes earlier unavailable checks. The standard stack drops all Linux capabilities.
 
 ## The directory
 
@@ -84,25 +107,34 @@ Services opens on **Responding**. This view includes monitored ports that were o
 
 This optional plugin uses the [Pi-hole v6 API](https://docs.pi-hole.net/api/). It only manages **local DNS hosts and CNAME records**. It leaves adlists, DHCP, clients, query history, blocking settings and upstream servers alone.
 
-1. Enable **Settings → Plugins → Pi-hole Sync** and save settings. Open **Tools → Pi-hole Sync → Add server**. You can add up to 16 servers without changing Portainer.
+1. Enable **Settings → Plugins → Pi-hole Sync** and save settings. Open **Tools → Pi-hole Sync → Servers → Add server**. You can add up to 16 servers without changing Portainer.
 2. Enter an optional name and a private IPv4 address, such as `192.168.50.10`. A bare IP uses HTTP. You can also paste a URL such as `https://192.168.50.10:8443/admin/`. For a private HTTPS certificate, enter the verified leaf certificate's SHA-256 fingerprint, with or without colons.
 3. Choose **Password** for a [Pi-hole v6 password or application password](https://docs.pi-hole.net/api/auth/). Pi-hole v6 does not use a username. Choose **No authentication** only for a server that already allows anonymous access. This clears the stored password on save and leaves Pi-hole's own settings unchanged.
 4. Select **Test connection** to check DNS read access, then **Save server**. Testing makes no DNS changes and saves no snapshot. You can save a server while it is offline. Editing a name preserves the password when the field is blank. Changing the address or certificate pin requires re-entering the password.
-5. Use **Fetch & compare** to preview additions and download CSV or JSON copies. **Sync now** appears with at least two servers. It makes new backups, adds missing records and verifies the results one server at a time. Offline servers are skipped. Changing configuration can briefly restart Pi-hole DNS service.
+5. Select **Read only** on any server you want to protect. Use **Fetch & compare** to read each server and save its local records. **DNS records** shows one column per server with conflicts, missing entries and last known values for offline servers. Click **Conflict** to compare the values.
+
+### Review and commit
+
+* **Sync missing** proposes adding absent A, AAAA and CNAME records in both directions. Sources must be online. Different values for the same name and type, incompatible aliases and different CNAME TTLs are conflicts. A and AAAA records can coexist. Sync skips conflicts and records held after deletion.
+* **Add record**, **Edit**, **Delete** and **Delete selected** stage a draft. Edit removes the exact original record and adds its replacement. Other names on the same hosts line stay intact. **Import CSV** stages additions from `Name,Type,Value` columns or a server backup CSV. Use **Export CSV** for the comparison table.
+* In **Apply to**, select one or more destinations. All writable servers start selected. **Review changes** shows exactly what each server would receive. Confirm with **Commit changes** within five minutes. Discarding a draft leaves DNS untouched. Drafts stay in this browser tab until submission, reload, sign-out, a server-list change or disabling the plugin.
+* **Backups & history** shows changes and saved server copies. Download CSV or JSON, or use **Restore record** to stage one saved entry. **Review retry** lets you confirm a pending change after a fresh comparison. Nothing retries automatically.
 
 Sync requires configuration write access. Pi-hole restricts application passwords by default. Review [app_sudo](https://docs.pi-hole.net/ftldns/configfile/#app_sudo) before allowing broader permissions. Docker-managed settings can be read-only. A successful connection test verifies reads only.
 
 Disabling the plugin in Settings removes the tool and blocks its page, server actions and DNS downloads. Enabling it again restores the saved list and downloads. Removing a server from FrostScope keeps its backups and leaves the Pi-hole untouched.
 
-The merge is additive. A name with different values of the same record type, incompatible A/AAAA and alias definitions, or different alias TTLs is flagged. Valid A and AAAA entries may coexist. Conflict resolution is manual in Pi-hole. A deletion on one server can be repopulated by another. To intentionally remove a record, remove it on every server before the next sync. Avoid making concurrent edits during a sync. Each write rechecks the destination and sends only the relevant DNS arrays. Pi-hole does not offer a cross-server transaction. If verification fails, recheck the saved backups and run a comparison before retrying.
+FrostScope backs up current records before writing, checks again for changes, and verifies each result. An offline destination or an unverified write remains pending. Records deleted through FrostScope are held out of future additive syncs to prevent an offline server from reintroducing them. Explicitly add or restore the record on the affected servers to release the hold. A deletion made directly in Pi-hole has no such protection.
+
+Avoid concurrent edits while committing. Pi-hole can briefly restart DNS after a change. A commit can succeed on one server and fail on another. Refresh and review the results before retrying.
 
 **Storage and upgrades.** FrostScope encrypts the server list and passwords in `/data/pihole-servers.enc` using `/data/pihole-servers.key`. Protect and back up the whole volume. Anyone with access to both files can decrypt the list. The database backup includes DNS snapshots but excludes these two files. FrostScope never returns a saved password to the dashboard. Use HTTPS where available. HTTP sends credentials unencrypted on each HTTP connection, including from your browser to FrostScope.
 
-Existing stack entries remain usable until the first save or removal in Pi-hole Sync. That edit saves the entire resulting list in the volume. Future stack changes will no longer override it. Verify the saved entries before removing old environment variables from Portainer or switching to the new Compose template. Earlier application versions only read stack entries.
+Existing stack entries remain usable until the first save or removal in Pi-hole Sync. That edit saves the entire resulting list in the volume. Future stack changes will no longer override it. Verify the saved entries before removing old environment variables from Portainer or switching to the new Compose template. Versions before v0.4.0 only read stack entries.
 
 ## Exports
 
-Open **Settings → Data → Export data** to select Websites, Network map, Service results (when enabled), Scan history or Activity. Choose CSV or standalone HTML, then pick columns. The website and service pages can export the current filtered view. Map exports can cover one /24 or the entire scope. History and activity exports include older rows beyond the dashboard display limit. For a future website reimport keep **Endpoint** and **HTTP status at /** in the CSV.
+Open **Settings → Data → Export data** to select Websites, Full network & map, Service results (when enabled), Scan history or Activity. Choose CSV or standalone HTML, then pick columns. The website and service pages can export the current filtered view. Network exports can cover a filtered device list, one /24 or the entire scope. Snapshot exports offer the scan number and capture time in UTC. History and activity exports include older rows beyond the dashboard display limit. For a future website reimport keep **Endpoint** and **HTTP status at /** in the CSV.
 
 ## Logs
 
@@ -122,7 +154,7 @@ For a one-time administrator reset on redeployment, the optional container envir
 
 ### First upgrade from 0.1.0
 
-Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.4.0`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
+Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.5.0`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
 
 ### In-app updates
 

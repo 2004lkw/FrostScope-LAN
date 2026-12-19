@@ -60,20 +60,47 @@ with tempfile.TemporaryDirectory() as d:
     view = web.get("/api/pihole").json
     assert [n["auth"] for n in view["nodes"]] == ["password", "none"]
     assert all("password" not in n for n in view["nodes"])
-    assert (
-        web.post("/api/pihole", json=dict(action="sync", revision=view["revision"])).status_code == 200
-    )
-    assert plug.lock.acquire(timeout=120)
-    plug.lock.release()
-    report = web.get("/api/pihole").json
-    print(report)
-    assert len(report["conflicts"]) == 1 and report["conflicts"][0]["name"] == "conflict.test"
-    assert len(report["backups"]) == 4
-    assert all(x.get("added") == 2 for x in report["results"].values())
+
+    def perform(action, **data):
+        result = web.post("/api/pihole", json=dict(action=action, revision=view["revision"], **data))
+        assert result.status_code == 200, result.data
+        assert plug.lock.acquire(timeout=120)
+        plug.lock.release()
+        return result.json
+
+    perform("refresh")
+
+    def commit(**data):
+        report = web.get("/api/pihole").json
+        reviewed = perform("review", snapshot=report["snapshot"], slots=[1, 2], **data)
+        assert len(reviewed["plans"]) == 2
+        perform("commit", token=reviewed["token"])
+        report = web.get("/api/pihole").json
+        assert not report["pending"], report["pending"]
+        assert len(report["conflicts"]) == 1 and report["conflicts"][0]["name"] == "conflict.test"
+        return report
+
+    report = commit(mode="sync")
+    assert len(report["backups"]) == 6
+    assert all(x.get("verified") == 2 for x in report["results"].values())
     for i, s in enumerate(servers):
         records = wait_for(s)
         assert sorted(records["hosts"]) == sorted(
             ["192.0.2.1 host0.test", "192.0.2.2 host1.test", f"192.0.2.{i + 3} conflict.test"]
         )
         assert len(records["cnameRecords"]) == 2
+    report = commit(
+        mode="manual",
+        ops=[
+            dict(action="delete", name="alias0.test", kind="CNAME", value="host0.test"),
+            dict(action="add", name="alias0.test", kind="CNAME", value="host1.test"),
+            dict(action="add", name="demo.test", kind="A", value="192.0.2.88"),
+        ],
+    )
+    assert all(x.get("verified") == 3 for x in report["results"].values())
+    for server in servers:
+        final = wait_for(server)
+        assert "192.0.2.88 demo.test" in final["hosts"]
+        assert "alias0.test,host1.test" in final["cnameRecords"]
+        assert "alias0.test,host0.test" not in final["cnameRecords"]
 print("Two-way Pi-hole sync, conflict preservation, CNAME and backups verified.")

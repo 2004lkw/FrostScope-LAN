@@ -37,6 +37,31 @@ def csv_file(filename, lines):
     return download(filename, "\ufeff" + f.getvalue(), "text/csv")
 
 
+def matrix_file(view):
+    nodes = view["nodes"]
+    lines = [
+        [
+            "Name",
+            "Type",
+            "Value",
+            "Status",
+            "Held from sync",
+            *[n["node"] + " (" + n["address"] + ")" for n in nodes],
+        ]
+    ]
+    for r in view["records"]:
+        slots = []
+        for n in nodes:
+            state = "Present" if n["slot"] in r["slots"] else "Missing"
+            if any(n["slot"] in c["slots"] for c in r["clashes"]):
+                state = "Conflict"
+            if not n["online"]:
+                state = "Last known " + state.lower() if n.get("last") else "Unknown"
+            slots.append(state)
+        lines.append([r["name"], r["kind"], r["value"], r["status"], r["held"], *slots])
+    return csv_file("frostscope-dns-records.csv", lines)
+
+
 def dns_file(snap, fmt):
     data = json.loads(snap["records"])
     name = f"frostscope-dns-{snap['id']}"
@@ -70,6 +95,8 @@ WEBSITE_FIELDS = [
     "Category",
     "Notes",
     "Favorite",
+    "Reverse DNS",
+    "DNS state",
 ]
 SERVICE_FIELDS = [
     "Device",
@@ -82,6 +109,8 @@ SERVICE_FIELDS = [
     "Checked",
     "Monitored",
     "Excluded",
+    "Reverse DNS",
+    "DNS state",
 ]
 REPORT_FIELDS = {
     "websites": WEBSITE_FIELDS,
@@ -96,6 +125,15 @@ REPORT_FIELDS = {
         "Web ports",
         "Responding services",
         "Excluded",
+        "Reverse DNS",
+        "DNS state",
+        "Pi-hole names",
+        "Custom names",
+        "Categories",
+        "First seen",
+        "Last seen",
+        "Snapshot scan",
+        "Snapshot UTC",
     ],
     "runs": [
         "Scan ID",
@@ -145,6 +183,8 @@ def export(sites, fmt, columns=None):
             s["category"],
             s["notes"],
             bool(s["favorite"]),
+            s.get("hostname", ""),
+            s.get("name_state", ""),
         ]
         for s in sites
     ]
@@ -164,13 +204,15 @@ def service_file(items, fmt, columns=None):
             stamp(s["checked"]),
             s["monitored"],
             s["excluded"],
+            s.get("hostname", ""),
+            s.get("name_state", ""),
         ]
         for s in items
     ]
     return table("services", data, fmt, columns)
 
 
-def network_file(hosts, fmt, columns=None, subnet=None):
+def network_file(hosts, fmt, columns=None, subnet=None, snapshot=None):
     if subnet and subnet != "all":
         hosts = [h for h in hosts if h["ip"].rsplit(".", 1)[0] == subnet]
         if not hosts:
@@ -186,6 +228,15 @@ def network_file(hosts, fmt, columns=None, subnet=None):
             ", ".join(str(w["port"]) for w in h["web"]),
             ", ".join(f"{s['name']} {s['port']}/{s['transport']}" for s in h["services"]),
             h["excluded"],
+            h.get("hostname", ""),
+            h.get("name_state", ""),
+            ", ".join(h.get("dns_aliases", [])),
+            ", ".join(h.get("labels", [])),
+            ", ".join(h.get("categories", [])),
+            stamp(h.get("first_seen")),
+            stamp(h.get("last_seen")),
+            snapshot["run"] if snapshot else "",
+            stamp(snapshot["ts"]) if snapshot else "",
         ]
         for h in hosts
     ]
@@ -260,7 +311,8 @@ def table(report, data, fmt, columns=None, links=()):
     <title>FrostScope directory</title><style>body{background:#0a1729;color:#deeeff;font:15px system-ui;padding:20px}
     table{border-collapse:collapse}td,th{padding:12px;border-bottom:1px solid #234360;text-align:left;white-space:nowrap}
     th{background:#162a41;position:sticky;top:0}a,h1{color:#81d5ff}</style><h1>FrostScope</h1>"""
-    doc += f"<p>{len(data)} endpoints · {stamp(now())}</p><table><thead><tr>"
+    unit = {"network": "addresses", "runs": "scans", "activity": "events"}.get(report, "endpoints")
+    doc += f"<p>{len(data)} {unit} · {stamp(now())}</p><table><thead><tr>"
     doc += "".join("<th>" + escape(v) + "</th>" for v in fields) + "</tr></thead><tbody>"
     doc += "".join("<tr>" + "".join(cell(i, v) for i, v in enumerate(row)) + "</tr>" for row in data)
     return download(name + ".html", doc + "</tbody></table></html>", "text/html")

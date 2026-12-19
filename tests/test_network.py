@@ -4,12 +4,13 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from frostscope import probe, reachability, services, store
+from frostscope import names, network_history, probe, reachability, services, store
 from frostscope.app import create
 
 
 class MapTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("frostscope.names.lookup", return_value=""))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.app = create(tmp.name, "network-test-only")
@@ -103,6 +104,74 @@ class MapTests(unittest.TestCase):
         self.post("settings", ping=False)
         self.assertEqual(self.run_job(mode="full"), [])
         self.assertEqual(self.network()["192.168.51.3"]["status"], "Unknown")
+
+    def test_dns_once_per_responder_and_network_history(self):
+        ip = "192.168.51.3"
+        target = dict(mode="targeted", ranges=ip, ports="80,443")
+        with (
+            patch.object(names, "lookup", return_value="first.test") as lookup,
+            patch.object(
+                probe,
+                "check",
+                return_value=dict(code=200, url=f"http://{ip}/", title="Sample", preview="fake preview"),
+            ),
+            patch.object(reachability, "ping", return_value=("reply", 1.8)),
+        ):
+            self.post("scan", **target)
+            self.app.extensions["jobs"].worker.join(5)
+            lookup.assert_called_once_with(ip)
+        history = self.client.get("/api/network/history").json
+        self.assertEqual(len(history), 1)
+        rid = history[0]["run"]
+        path = f"/api/network/history/{rid}"
+        self.assertEqual(self.app.test_client().get(path).status_code, 401)
+        with patch.object(names, "lookup", return_value="second.test"):
+            self.run_job(**target)
+        self.assertEqual(self.network()[ip]["hostname"], "second.test")
+        self.assertTrue(
+            any(e["kind"] == "DNS name changed" for e in self.client.get("/api/state").json["events"])
+        )
+        historic = self.client.get(path)
+        self.assertNotIn(b"fake preview", historic.data)
+        host = next(h for h in historic.json["hosts"] if h["ip"] == ip)
+        self.assertEqual((host["hostname"], host["latency"], len(host["web"])), ("first.test", 1.8, 2))
+        self.assertEqual(host["web"][0]["title"], "Sample")
+        file = self.post(
+            "export", report="network", run=rid, addresses=[ip], columns=["IP address", "Reverse DNS"]
+        )
+        self.assertEqual(
+            list(csv.reader(io.StringIO(file.data.decode("utf-8-sig"))))[1:], [[ip, "first.test"]]
+        )
+        self.assertEqual(len(self.client.get("/api/network/history?before=2").json), 1)
+        self.run_job(**target)
+        self.assertEqual(self.network()[ip]["name_state"], "unknown")
+        self.assertEqual(self.network()[ip]["hostname"], "second.test")
+        self.post("settings", reverse_dns=False)
+        self.assertNotIn(b"first.test", self.client.get(path).data)
+        self.assertNotIn("hostname", self.network()[ip])
+        with self.store.open(True) as db:
+            db.execute(
+                "UPDATE network_history SET ts=? WHERE run=?",
+                (store.now() - network_history.RETENTION - 1, rid),
+            )
+            network_history.prune(db)
+            self.assertIsNone(db.execute("SELECT * FROM network_history WHERE run=?", (rid,)).fetchone())
+        self.assertEqual(self.client.get(path).status_code, 400)
+        self.assertEqual(len(self.client.get("/api/network/history").json), 2)
+        self.post("inventory/reset", confirmation="CLEAR")
+        self.assertFalse(self.client.get("/api/network/history").json)
+
+    def test_no_lookups_for_unavailable_or_disabled(self):
+        with (
+            patch.object(names, "lookup") as lookup,
+            patch.object(probe, "check", return_value=None),
+            patch.object(reachability, "ping", return_value=("unavailable", None)),
+        ):
+            self.post("scan", mode="targeted", ranges="192.168.51.3", ports="80")
+            self.app.extensions["jobs"].worker.join(5)
+            self.post("settings", reverse_dns=False)
+            self.run_job(mode="targeted", ranges="192.168.51.3", ports="80")
+            lookup.assert_not_called()
 
     def test_old_runs_recover_separate_service_counts_and_export(self):
         with self.store.open(True) as db:
