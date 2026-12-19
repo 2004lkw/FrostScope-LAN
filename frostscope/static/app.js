@@ -80,6 +80,7 @@ function resetDialog(){
     </form>`);
 }
 function lock(){
+  setMenu(false);
   resetDNS();hosts.clear();snapshot=null;historyPage=[];$("#page").replaceChildren();$("#modal").replaceChildren();
   db=null;$("#app").hidden=true;$("#access").hidden=false;$("#modal").close();hidePreview();$("#login input:enabled").focus();
 }
@@ -103,19 +104,67 @@ function showDialog(title,contents){
   let d=$("#modal");d.innerHTML=`<div class="section"><h2>${esc(title)}</h2>${btn("close","Close","close","only quiet")}</div>${contents}<p class="error" id="modalError" role="alert"></p>`;
   d.showModal();
 }
+const mobileMenu=window.matchMedia("(max-width: 1010px)");
+const menuOpen=()=>document.body.classList.contains("menuOpen");
+let deferredPage=false;
+function setMenu(open,restore=false){
+  const wasOpen=menuOpen();
+  document.body.classList.toggle("menuOpen",open);
+  const toggle=$('#bar [data-do="menu"]');
+  toggle?.setAttribute("aria-expanded",String(open));
+  $("main").inert=open;
+  if(open){
+    $("#sidebar .sel")?.focus({preventScroll:true});
+  }else if(wasOpen){
+    if(restore)toggle?.focus({preventScroll:true});
+    const redraw=deferredPage;
+    deferredPage=false;
+    if(restore&&redraw)render(true).catch(problem);
+  }
+}
+mobileMenu.addEventListener("change",()=>{if(!mobileMenu.matches)setMenu(false,true)});
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&menuOpen()){e.preventDefault();setMenu(false,true)}
+});
+
 function sidebar(){
-  const links=[...(db.settings.homepage?[["home","Home"]]:[]),["sites","Websites"],
-    ...(db.settings.services?[["services","Services","Ports on known devices"]]:[]),
-    ["devices","Full network"],["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
-    ["scan","Targeted scan"],...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[])];
-  const nav=([k,t,hint])=>`<a href="#${k}" class="${page===k?"sel":""}">${icon(k)}${hint?`<span>${t}<span class="navHint">${hint}</span></span>`:t}${k==="sites"?`<small>${db.sites.filter(s=>s.state==="online"&&!s.excluded).length}</small>`:""}</a>`;
-  $("#sidebar").innerHTML=`<div class="brand"><img src="/assets/mark.svg" alt="">FrostScope</div><nav>
-  <h4>Workspace</h4>${links.map(v=>(v[0]==="scan"?"<h4>Tools</h4>":"")+nav(v)).join("")}
-  </nav><div class="sidefoot">${nav(["settings","Settings"])}<button data-do="logout">${icon("logout")}Sign out</button>
-  <a class="version" href="https://github.com/2004lkw/FrostScope-LAN" target="_blank" rel="noopener noreferrer">FrostScope v${esc(db.version)} ${icon("open",13)}</a></div>`;
+  // Keep the drawer and its scroll position intact while live results change.
+  const rail=$("#sidebar"), layout=[db.version,db.settings.homepage,db.settings.services,db.settings.pihole].join("/");
+  if(rail.dataset.layout!==layout){
+    const scroll=rail.scrollTop;
+    const links=[...(db.settings.homepage?[["home","Home"]]:[]),["sites","Websites"],
+      ...(db.settings.services?[["services","Services","Ports on known devices"]]:[]),
+      ["devices","Full network"],["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
+      ["scan","Targeted scan"],...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[])];
+    const nav=([k,t,hint])=>`<a href="#${k}">${icon(k)}${hint?`<span>${t}<span class="navHint">${hint}</span></span>`:t}${k==="sites"?'<small id="websiteCount"></small>':""}</a>`;
+    rail.innerHTML=`<div class="brand"><img src="/assets/mark.svg" alt="">FrostScope${btn("menu-close","Close menu","close","mobile only quiet")}</div><nav>
+      <h4>Workspace</h4>${links.map(v=>(v[0]==="scan"?"<h4>Tools</h4>":"")+nav(v)).join("")}
+      </nav><div class="sidefoot">${nav(["settings","Settings"])}<button data-do="logout">${icon("logout")}Sign out</button>
+      <a class="version" href="https://github.com/2004lkw/FrostScope-LAN" target="_blank" rel="noopener noreferrer">FrostScope v${esc(db.version)} ${icon("open",13)}</a></div>`;
+    rail.dataset.layout=layout;
+    rail.scrollTop=scroll;
+  }
+  for(const a of rail.querySelectorAll('a[href^="#"]')){
+    const active=a.hash==="#"+page;
+    a.classList.toggle("sel",active);
+    if(active)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
+  }
+  const n=String(db.sites.filter(s=>s.state==="online"&&!s.excluded).length);
+  if($("#websiteCount").textContent!==n)$("#websiteCount").textContent=n;
   const next=db.active?"Scan in progress":!db.ready?"Set up your first scan":db.next?nextScan(db.next):"Schedule paused";
-  $("#bar").innerHTML=`${btn("menu","Menu","menu","only quiet mobile")}<div class="crumb">${icon("dns",17)} <span>Home network</span></div>
-   <div class="right"><span class="schedule"><i class="${db.active?"blue":""}"></i>${esc(next)}</span>${db.active?btn("stop","Stop scan","stop","danger"):btn("start","Scan now","scan","primary")}</div>`;
+  if(!$("#bar .schedule")){
+    $("#bar").innerHTML=`${btn("menu","Menu","menu","only quiet mobile")}<div class="crumb">${icon("dns",17)} <span>Home network</span></div>
+      <div class="right"><span class="schedule"><i></i><span></span></span><span id="scanControl"></span></div>`;
+    const toggle=$('#bar [data-do="menu"]');
+    toggle.setAttribute("aria-controls","sidebar");toggle.setAttribute("aria-expanded","false");
+  }
+  $("#bar .schedule i").classList.toggle("blue",!!db.active);
+  if($("#bar .schedule span").textContent!==next)$("#bar .schedule span").textContent=next;
+  const control=$("#scanControl");
+  if(control.dataset.mode!==(db.active?"stop":"start")){
+    control.dataset.mode=db.active?"stop":"start";
+    control.innerHTML=db.active?btn("stop","Stop scan","stop","danger"):btn("start","Scan now","scan","primary");
+  }
 }
 function responseCounts(r,details=false){
   const counts=[];
@@ -411,7 +460,6 @@ async function render(keep=false){
   if(!db)return;
   const token=++renderId;
   hidePreview();
-  document.body.classList.remove("menuOpen");
   let [to,id]=location.hash.slice(1).split("/");
   if(!["home","sites","devices","network","history","settings","activity","runs","logs","site","scan","dns","services"].includes(to)||
     (to==="services"&&!db.settings.services)||(to==="dns"&&!db.settings.pihole)||(to==="home"&&!db.settings.homepage)){
@@ -457,7 +505,8 @@ async function action(b){
   if(op.startsWith("devices-"))return deviceAction(op,id);
   switch(op){
     case "logout": await api("logout",{});lock();break;
-    case "menu":document.body.classList.toggle("menuOpen");break;
+    case "menu":setMenu(true);break;
+    case "menu-close":setMenu(false,true);break;
     case "close":$("#modal").close();break;
     case "change-password":passwordDialog();break;
     case "reset-inventory":resetDialog();break;
@@ -520,7 +569,7 @@ $("#modal").addEventListener("close",()=>{
   $("#dnsServerForm")?.remove();
 });
 document.addEventListener("click",async e=>{
-  if(e.target.id==="shade"||e.target.closest("#sidebar a"))document.body.classList.remove("menuOpen");
+  if(e.target.id==="shade"||e.target.closest("#sidebar a"))setMenu(false,true);
   const b=e.target.closest("[data-do]");
   if(!b||b.disabled)return;
   hidePreview();b.disabled=true;
@@ -587,7 +636,7 @@ document.addEventListener("drop",async e=>{
   try{await api("order",{ids});await reload()}catch(err){problem(err)}
 });
 document.addEventListener("dragend",()=>dragged=null);
-window.addEventListener("hashchange",()=>render().catch(problem));
+window.addEventListener("hashchange",()=>{setMenu(false);render().catch(problem)});
 let polling=false,lastPoll=0;
 setInterval(async()=>{
   if(!db||asking||polling||document.hidden||$("#modal").open||dragged)return;
@@ -595,13 +644,21 @@ setInterval(async()=>{
   lastPoll=Date.now();polling=true;
   try{
     const old=db,past=snapshot;await refresh();
+    const inventoryChanged=old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||
+      old.settings.pihole!==db.settings.pihole||old.settings.reverse_dns!==db.settings.reverse_dns||
+      (old.pluginBusy&&!db.pluginBusy)||past!==snapshot;
+    const resultsChanged=inventoryChanged&&["home","sites","devices","network","history","activity","runs","services"].includes(page);
+    const dnsChanged=page==="dns"&&(!db.settings.pihole||old.pluginBusy||db.pluginBusy||$("#dnsServers")?.ariaBusy==="true");
+    if(resultsChanged||dnsChanged){
+      if(menuOpen())deferredPage=true;
+      else if(!document.activeElement.closest?.(".toolbar, .mapToolbar :focus-visible")&&$("#tip").hidden){
+        await render(true);
+      }
+    }
     sidebar();
-    if((old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||old.settings.pihole!==db.settings.pihole||old.settings.reverse_dns!==db.settings.reverse_dns||old.pluginBusy&&!db.pluginBusy||past!==snapshot)&&["home","sites","devices","network","history","activity","runs","services"].includes(page)&&
-       !document.activeElement.closest?.(".toolbar, .mapToolbar :focus-visible")&&$("#tip").hidden)await render(true);
     if(page==="settings"&&$("#updates")&&!asking&&JSON.stringify(old.updates)!==JSON.stringify(db.updates)){
       $("#updates").innerHTML=updatePanel(db.updates);
     }
-    if(page==="dns"&&(!db.settings.pihole||old.pluginBusy||db.pluginBusy||$("#dnsServers")?.ariaBusy==="true"))await render(true);
     if(page==="logs")await refreshLogs();
   }catch(err){problem(err)}finally{polling=false}
 },1000);

@@ -39,6 +39,14 @@ form label{margin:18px 0}form p{font-size:13px}
 #sidebar .version{margin:14px 0 0;font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding:14px 14px 5px;border-radius:0;justify-content:space-between}
 #sidebar .version:hover{background:none;color:var(--ice)}
 .mobile{display:none}
+#sidebar .brand .mobile{margin-left:auto;flex-shrink:0}
+#scanControl{display:flex}
+@media(max-width:1010px){
+  body.menuOpen{overflow:hidden}
+  #sidebar{overscroll-behavior:contain}
+  #sidebar .brand{gap:7px;padding:0 2px;font-size:20px}
+  #sidebar .brand img{width:31px}
+}
 main{margin-left:var(--rail)}
 #bar{display:flex;align-items:center;height:76px;padding:0 clamp(20px,3vw,50px);gap:16px;border-bottom:1px solid var(--line)}
 .crumb,.right,.row,.schedule,.actions,.section,.heading,.event,.pair,.setup,.savebar,.toggle{display:flex;align-items:center;gap:12px;min-width:0}

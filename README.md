@@ -23,7 +23,7 @@ HTTP traffic includes your dashboard passphrase, session and directory data with
 
 ### Registry and Compose alternative
 
-Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.5.0`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.5.0 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.5.1`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.5.1 .` followed by `docker compose -f portainer-offline.yaml up -d`.
 
 ### Dashboard sign-in and changing an existing port
 
@@ -51,6 +51,10 @@ Select **Save settings** to complete setup. Automatic scans then begin when due.
 **Settings → Schedule → Interval** accepts hours, minutes and seconds. The minimum is one second and the maximum is 30 days. A full scan restarts the interval. An existing interval of 90 minutes appears as 1 hour and 30 minutes after upgrading.
 
 Choose **Days & time** to run every 1–365 days at a wall-clock time. Review the time zone before saving. The first run uses the next occurrence of that time. Later runs count calendar days from that first run. Manual checks leave this date intact. A missed run catches up once. A time in a daylight-saving gap moves forward through the gap, and a repeated time runs only once.
+
+## Mobile navigation
+
+During a scan, FrostScope polls for new results roughly every three seconds. The open phone menu keeps its scroll position while counts update. Select a page, tap outside the menu, use **Close menu** or press Escape to dismiss it. Results catch up when you dismiss the menu.
 
 ## Full network and Network map
 
@@ -154,7 +158,7 @@ For a one-time administrator reset on redeployment, the optional container envir
 
 ### First upgrade from 0.1.0
 
-Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.5.0`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
+Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.5.1`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
 
 ### In-app updates
 
