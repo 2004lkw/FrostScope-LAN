@@ -23,7 +23,7 @@ HTTP traffic includes your dashboard passphrase, session and directory data with
 
 ### Registry and Compose alternative
 
-Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.7.0`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.7.0 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.7.1`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.7.1 .` followed by `docker compose -f portainer-offline.yaml up -d`.
 
 ### Dashboard sign-in and changing an existing port
 
@@ -135,6 +135,22 @@ FrostScope uses GET requests to the local Network integration API on each consol
 
 **Full network** can search by name, location, model or MAC. The map’s orange dot represents a connected UniFi device. Scanner status remains independent. Failed refreshes retain the last known device details. Cached devices lose connected status after a failed poll or 30 minutes without a fresh observation. Review duplicate MAC mappings and DNS differences before acting. The add-on keeps recent arrivals, moves and renames for 30 days after its first comparison.
 
+### Client MAC addresses and Wi-Fi
+
+Open **Full network** or **UniFi Insights** to see each reported MAC address. For wireless clients, the five bars and numeric score show the latest signal measurement. The band is 2.4, 5 or 6 GHz when reported. Click an address for dBm and the observation time. **Wi-Fi clients** and **Wi-Fi · 1–2 bars** in UniFi Insights filter the list. You can search by band, select these fields for CSV or HTML export, and inspect earlier readings in saved network views.
+
+FrostScope uses the following display scale based on [Ubiquiti’s signal strength guidance](https://help.ui.com/hc/en-us/articles/32064585817495-WiFi-Troubleshooting-Guide). Signal is measured at refresh time and can change between refreshes.
+
+| Bars | Signal (dBm) |
+| --- | --- |
+| 5 | −60 or stronger |
+| 4 | −70 to −61 |
+| 3 | −75 to −71 |
+| 2 | −80 to −76 |
+| 1 | Below −80 |
+
+When data is missing, FrostScope can use one additional read-only [client statistics request](https://unifi-api.hexdocs.pm/UnifiApi.Network.ClientsLive.html) per site on the same console with the same API key. Some UniFi versions or permissions restrict this endpoint. Missing readings stay unavailable. There is no fallback to a password or cloud login. The lookup uses the site and MAC, or a unique same-site IP when the client has no MAC. It never creates extra clients. The current view hides readings for stale or disconnected clients.
+
 Turning off the plugin hides its tools and fields and stops refreshes. Saved keys remain encrypted in `unifi-controllers.enc` alongside `unifi-controllers.key` in the data volume. Protect both files. Database backups include cached inventory, never the console keys. Removing a console clears its live cache and stored credentials. Historical snapshots can retain older data until expiry.
 
 ## Pi-hole Sync
@@ -194,7 +210,7 @@ For a one-time administrator reset on redeployment, the optional container envir
 
 ### First upgrade from 0.1.0
 
-Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.7.0`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
+Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.7.1`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
 
 ### In-app updates
 

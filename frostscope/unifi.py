@@ -106,6 +106,7 @@ def enrich(db, hosts):
                 mapping[row["name"]].add(ip)
     for ip, item in attached.items():
         devices = item["devices"]
+        devices.sort(key=lambda d: (d["live"], d["last"] or 0), reverse=True)
         if len({d["mac"] for d in devices if d["live"] and d["mac"]}) > 1:
             item["warnings"].append("Different MAC addresses reported at this IP")
         for entry in item["dns"]:

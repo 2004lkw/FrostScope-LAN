@@ -1,9 +1,7 @@
-# FrostScope v0.7.0
+# FrostScope v0.7.1
 
-- **Full network favorites** — Star an address, even if DNS is its only identifying information. Find it on Home or filter by Favorites. Open an IP to star a specific website separately.
-- **Pi-hole Sync** — See when a device last responded and what answered. Select a time for the details. Filter by age or missing observations and review the evidence before deleting entries. The CSV includes the same information. No automatic cleanup.
-- **UniFi Insights** — An optional read-only integration for multiple local consoles and their sites. Enable it under Settings → Plugins, then add consoles under Tools. Full network, the map, DNS history and exports gain extra details when enabled. Standalone installations need no UniFi equipment.
+**UniFi Insights** now shows MAC addresses in Full network and displays a five-bar Wi-Fi signal score and the connected band where available. Select an IP for the dBm measurement. Filter for **Wi-Fi clients** or **Wi-Fi · 1–2 bars** to find weak connections. Network history and CSV/HTML exports include wireless readings.
 
-Use **Settings → Updates → Check for updates → Update now**. Existing stars, labels, scans, settings and Pi-hole backups stay in place. See the [UniFi setup guide](https://github.com/2004lkw/FrostScope-LAN#unifi-insights) for local API keys and certificate verification.
+The add-on uses your saved local console key. Controllers that restrict optional client statistics continue to provide their usual inventory. Wired devices and stale connections have no live Wi-Fi meter. The standalone dashboard stays unchanged when UniFi Insights is off.
 
-The [optional screenshot browser](https://github.com/2004lkw/FrostScope-LAN#website-screenshots) introduced in v0.6.0 is unchanged. Its first installation requires a one-time Portainer stack edit. In-app updates support the standalone dashboard and the two-container stack.
+Use **Settings → Updates → Check for updates → Update now** when idle, then **Tools → UniFi Insights → Refresh all**. Existing installations need no Portainer changes for this feature. [How the signal scale works](https://github.com/2004lkw/FrostScope-LAN#client-mac-addresses-and-wi-fi)

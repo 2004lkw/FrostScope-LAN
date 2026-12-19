@@ -158,7 +158,7 @@ async function devicesView(){
     `<section class="panel hostMetrics">${counts.map(([label,value])=>`<div><small>${label}</small><b>${num(value)}</b></div>`).join("")}</section>
     ${pingWarning(inScope)}
     <div class="toolbar"><div class="search">${icon("search")}<input id="deviceSearch" type="search" aria-label="Search devices"
-        placeholder="Search IP, name, service or port" value="${esc(deviceFilter.term)}"></div>
+        placeholder="${db.settings.unifi?"IP, name, MAC, band, service or port":"Search IP, name, service or port"}" value="${esc(deviceFilter.term)}"></div>
       <select id="deviceNet" aria-label="Subnet">${subnetOptions(deviceFilter.subnet,networkNets)}</select>
       <select id="deviceStatus" aria-label="Device status">${Object.entries(choices).map(([k,v])=>opt(k,v,deviceFilter.status)).join("")}</select></div>
       <div class="section"><h2>Devices <small id="deviceCount"></small></h2>

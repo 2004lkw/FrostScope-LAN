@@ -445,3 +445,21 @@ dialog:has(#largePicture){width:min(96vw,1240px)}
 .deviceTable td:first-child,.deviceTable th:first-child{padding-left:12px}
 #dnsMatrix td:nth-child(6){white-space:normal;min-width:78px;max-width:165px;overflow-wrap:anywhere}
 #dnsMatrix .ipLink{padding-inline:0}
+
+.clientMeta+.clientMeta,.clientLink+.clientLink{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.clientLink .mono{font-variant-numeric:tabular-nums;font-size:12px}
+.wifiSignal,.wifiLevel,.wifiBars{display:flex;align-items:center}
+.wifiSignal{gap:8px;flex-wrap:wrap;font-size:12px;line-height:1.45;color:var(--text);margin-top:4px;font-variant-numeric:tabular-nums}
+.wifiSignal>span{white-space:nowrap}
+.wifiLevel{gap:5px;color:var(--mint)}
+.wifiLevel.level3{color:var(--ice)}
+.wifiLevel.level2{color:#ffd181}
+.wifiLevel.level1{color:var(--coral)}
+.wifiBars{height:14px;gap:2px;align-items:flex-end}
+.wifiBars i{display:block;width:3px;border-radius:1px;background:currentColor;opacity:.2}
+.wifiBars i.lit{opacity:1}
+.wifiBars i:nth-child(1){height:4px}
+.wifiBars i:nth-child(2){height:6px}
+.wifiBars i:nth-child(3){height:9px}
+.wifiBars i:nth-child(4){height:11px}
+.wifiBars i:nth-child(5){height:14px}

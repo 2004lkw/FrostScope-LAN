@@ -11,6 +11,7 @@ import time
 from urllib.parse import urlsplit
 
 from . import dns_records, scope, sightings
+from . import unifi_wifi as wifi
 
 BASE = "/proxy/network/integration/v1"
 
@@ -65,24 +66,29 @@ def candidate(servers, data):
     )
 
 
-def request(address, pin="", path=None, key=None):
+def request(address, pin="", path=None, key=None, *, station_site=None):
     # A fingerprint lookup stops at the TLS handshake. For API calls, the connection
     # must pass the system trust store or match the independently supplied pin.
+    endpoint = BASE + path if path is not None else None
+    if station_site is not None:
+        if path is not None or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", station_site):
+            raise Unavailable("Invalid site reference.")
+        endpoint = f"/proxy/network/api/s/{station_site}/stat/sta"
     u = urlsplit(origin(address))
     context = ssl.create_default_context()
-    if pin or path is None:
+    if pin or endpoint is None:
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
     conn = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=6, context=context)
     try:
         conn.connect()
         digest = hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest()
-        if path is None:
+        if endpoint is None:
             return digest
         if pin and not hmac.compare_digest(pin, digest):
             raise Unavailable("Certificate changed. Check the console fingerprint.")
         conn.auto_open = False
-        conn.request("GET", BASE + path, headers={"X-API-Key": key, "Accept": "application/json"})
+        conn.request("GET", endpoint, headers={"X-API-Key": key, "Accept": "application/json"})
         reply = conn.getresponse()
         if reply.status in (401, 403):
             raise Unavailable("Access denied. Check the local Network API key and permissions.")
@@ -137,10 +143,10 @@ def device(item, adopted, allowed):
     ip = label(item, "ipAddress")
     if ip not in allowed:
         return None
-    mac = label(item, "macAddress").lower().replace("-", ":")
-    if not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", mac):
-        mac = ""
+    mac = wifi.mac(item.get("macAddress"))
     kind = "Infrastructure" if adopted else label(item, "type").title() or "Client"
+    if kind in ("Wifi", "Wi-Fi", "Wlan"):
+        kind = "Wireless"
     positive = label(item, "state") == "ONLINE" if adopted else True
     return dict(
         ip=ip,
@@ -152,6 +158,7 @@ def device(item, adopted, allowed):
         connected=label(item, "connectedAt"),
         identity=mac or label(item, "id") or kind,
         positive=positive,
+        **({"wifi": wifi.reading(item)} if kind == "Wireless" else {}),
     )
 
 
@@ -179,9 +186,28 @@ def policies(items, allowed):
     }
 
 
+def client_stats(server, reference, clients):
+    if not isinstance(reference, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", reference):
+        raise Unavailable("The console did not provide a site reference.")
+    result = request(server["address"], server["fingerprint"], key=server["key"], station_site=reference)
+    if not isinstance(result, dict):
+        raise Unavailable("Unexpected client statistics response.")
+    meta = result.get("meta", {})
+    data = result.get("data")
+    if (
+        not isinstance(meta, dict)
+        or meta.get("rc", "ok") != "ok"
+        or not isinstance(data, list)
+        or not all(isinstance(x, dict) for x in data)
+    ):
+        raise Unavailable("Client statistics unavailable on this site.")
+    wifi.supplement(clients, data)
+
+
 def fetch(server, allowed):
     deadline = time.monotonic() + 120
     sites = []
+    pending_stats = []
     warnings = set()
     for site in pages(server, "/sites", deadline):
         sid = label(site, "id")
@@ -190,6 +216,9 @@ def fetch(server, allowed):
         base = f"/sites/{sid}"
         clients = list(pages(server, base + "/clients", deadline))
         items = [device(item, False, allowed) for item in clients]
+        matched = [d for d in items if d]
+        if any(wifi.needs_station(d) for d in matched):
+            pending_stats.append((site.get("internalReference"), matched))
         try:
             adopted = list(pages(server, base + "/devices", deadline))
             items.extend(device(item, True, allowed) for item in adopted)
@@ -205,4 +234,13 @@ def fetch(server, allowed):
         )
     if not sites:
         raise Unavailable("The API key has no visible Network sites.")
+    # Keep the primary inventory usable even if optional station data is restricted.
+    for reference, matched in pending_stats:
+        if time.monotonic() > deadline:
+            warnings.add("Wi-Fi details timed out.")
+            break
+        try:
+            client_stats(server, reference, matched)
+        except Unavailable as e:
+            warnings.add("Optional Wi-Fi details unavailable. " + str(e))
     return sites, " ".join(sorted(warnings))

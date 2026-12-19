@@ -238,6 +238,9 @@ UNIFI_COLUMNS = [
     "UniFi DNS",
     "UniFi last seen UTC",
     "UniFi notes",
+    "UniFi Wi-Fi band",
+    "UniFi signal (dBm)",
+    "UniFi signal (1-5)",
 ]
 
 
@@ -254,6 +257,17 @@ def extra_fields(host):
     devices = item.get("devices", [])
     dns = item.get("dns", [])
 
+    radios = [d for d in devices if d["live"] and d.get("wifi")]
+
+    def wifi_field(key):
+        if len(radios) == 1:
+            return radios[0]["wifi"].get(key, "")
+        return ", ".join(
+            f"{d['mac'] or d['name'] or d['location']} · {d['wifi'][key]}"
+            for d in radios
+            if key in d["wifi"]
+        )
+
     def labels(items, key):
         return ", ".join(sorted({r[key] for r in items if r[key]}))
 
@@ -264,6 +278,9 @@ def extra_fields(host):
         labels(dns, "name"),
         stamp(max((r["last"] or 0 for r in devices), default=0)),
         ", ".join(item.get("warnings", [])),
+        wifi_field("band"),
+        wifi_field("dbm"),
+        wifi_field("bars"),
     ]
 
 
