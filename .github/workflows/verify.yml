@@ -22,12 +22,21 @@ jobs:
         env:
           FROSTSCOPE_LAN_IP: 127.0.0.1
         run: |
-          docker build -t ghcr.io/2004lkw/frostscope-lan:0.5.1 .
+          docker build -t ghcr.io/2004lkw/frostscope-lan:0.6.0 .
           docker compose -f portainer-offline.yaml up -d --wait --wait-timeout 70
           curl -fsS http://127.0.0.1:4443/api/session | python -c 'import json,sys; assert json.load(sys.stdin)["setup"]'
           docker compose -f portainer-offline.yaml exec -T frostscope python -c 'import os; assert "FROSTSCOPE_PASSWORD" not in os.environ'
           docker compose -f portainer-offline.yaml exec -T frostscope python -c 'import asyncio,os; from pathlib import Path; from frostscope.reachability import ping; assert os.getegid()==10001 and Path("/proc/sys/net/ipv4/ping_group_range").read_text().split()==["10001","10001"]; result = asyncio.run(ping("127.0.0.1", 1)); print(result); assert result[0] == "reply"'
           docker compose -f portainer-offline.yaml down
+      - name: Render a synthetic JavaScript page with the isolated browser
+        env:
+          FROSTSCOPE_LAN_IP: 127.0.0.1
+        run: |
+          node --check browser/render.js
+          docker build -t ghcr.io/2004lkw/frostscope-lan:browser-0.6.0 browser
+          docker compose -f portainer-browser.yaml up -d --wait --wait-timeout 85
+          docker compose -f portainer-browser.yaml exec -T frostscope python - < tests/live_browser.py || { docker compose -f portainer-browser.yaml logs frostscope-browser; exit 1; }
+          docker compose -f portainer-browser.yaml down
       - name: Check DNS merge with two isolated Pi-hole servers
         run: |
           docker network create --subnet 172.29.94.0/24 frost-test
@@ -41,4 +50,4 @@ jobs:
               -e FTLCONF_misc_privacylevel=3 -e FTLCONF_webserver_port=80 pihole/pihole:latest
           done
           docker run --rm --network frost-test -e GITHUB_ACTIONS=true -e PYTHONPATH=/app \
-            -v "$PWD/tests:/tests:ro" ghcr.io/2004lkw/frostscope-lan:0.5.1 python /tests/live_dns.py
+            -v "$PWD/tests:/tests:ro" ghcr.io/2004lkw/frostscope-lan:0.6.0 python /tests/live_dns.py

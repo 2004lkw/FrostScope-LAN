@@ -20,6 +20,8 @@ DEFAULTS = {
     "scheduled": True,
     "homepage": True,
     "previews": True,
+    "screenshot_mode": "hover",
+    "screenshot_hours": 24,
     "pihole": False,
     "services": False,
     "ping": True,
@@ -105,11 +107,14 @@ def blocked(value):
 
 
 def validate(cfg):
+    if cfg.get("screenshot_mode") not in ("hover", "manual", "off"):
+        raise ValueError("Choose a screenshot mode.")
     for k, v in DEFAULTS.items():
         if type(cfg.get(k)) is not type(v):
             raise ValueError("Invalid setting: " + k)
     for k, lo, hi in (
         ("interval", 0, 43200),
+        ("screenshot_hours", 0, 720),
         ("timeout", 250, 5000),
         ("workers", 1, 48),
         ("misses", 1, 10),

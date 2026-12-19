@@ -5,6 +5,7 @@ const num=v=>Number(v).toLocaleString();
 const date=v=>v?new Date(v*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Never";
 const age=v=>{let d=Math.max(0,Date.now()/1000-v);return !v?"Never":d<60?"Just now":d<3600?Math.floor(d/60)+" min ago":d<86400?Math.floor(d/3600)+" hr ago":Math.floor(d/86400)+" days ago"};
 const paths={
+ eye:"M2 12q10-16 20 0Q12 28 2 12ZM8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0",
  devices:"M3 4h18v12H3zM8 20h8M12 16v4M6 8h2m3 0h7M6 12h2m3 0h7",
  logs:"M4 3h16v18H4zM8 8h8M8 12h8M8 16h4",
  network:"M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h6v6h-6z",
@@ -221,7 +222,7 @@ function heading(title,sub,actions=""){
   return `<div class="heading"><div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div>${actions}</div>`;
 }
 function controls(s){
-  return `<div class="actions">${btn("favorite",s.favorite?"Remove favorite":"Add favorite","star","only quiet "+(s.favorite?"gold":""),s.id)}${btn("detail","View details","detail","only quiet",s.id)}${btn("exclude",s.excluded?"Resume checks":"Do not scan again","ban","only quiet "+(s.excluded?"red":""),s.id)}</div>`;
+  return `<div class="actions">${db.settings.previews?btn("shot-view","Preview website","eye","only quiet",s.id):""}${btn("favorite",s.favorite?"Remove favorite":"Add favorite","star","only quiet "+(s.favorite?"gold":""),s.id)}${btn("detail","View details","detail","only quiet",s.id)}${btn("exclude",s.excluded?"Resume checks":"Do not scan again","ban","only quiet "+(s.excluded?"red":""),s.id)}</div>`;
 }
 function card(s,fav=false){
   return `<article data-key="${s.id}" draggable="${fav}" class="card"><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}${s.label?`<small class="named">${esc(s.label)}</small>`:""}<small title="${esc(addressOf(s))}">${esc(addressOf(s))}</small>${reverseLabel(s)}</div></div><div class="section">${badge(s)}${controls(s)}</div></article>`;
@@ -255,36 +256,6 @@ function preview(s,doc){
   return (doc&&db.settings.previews?`<div class="snapshot"><small>Page excerpt</small><iframe sandbox="" tabindex="-1" title="Static page preview" srcdoc="${esc(`<!doctype html><meta charset="utf-8"><style>body{font:18px Arial;color:#1f3651;background:white;padding:26px;overflow:hidden;overflow-wrap:anywhere}a{color:#206fce}button,.field{display:block;margin:10px;padding:12px;border:1px solid #b1c3d5;border-radius:5px}header,nav{padding:16px;background:#e3f3ff}table{border-collapse:collapse}td,th{padding:6px;border:1px solid #dee7ef}</style>`+doc)}"></iframe></div>`:
   `<div class="fallback">${logo(s)}<strong>${esc(nameOf(s))}</strong><small>${statusOf(s)===401?"Sign-in required":"No page excerpt available"}</small></div>`);
 }
-async function showPreview(link){
-  const s=find(link.dataset.site);
-  if(!s||!db.settings.previews)return;
-  const key=++previewKey;
-  let doc="";
-  if(s.has_preview){
-    try{doc=(await api("sites/"+s.id)).preview}catch{return}
-  }
-  if(key!==previewKey||!link.isConnected)return;
-  const tip=$("#tip");
-  tip.innerHTML=`<div class="section"><strong>${esc(nameOf(s))}</strong>${badge(s)}</div>${s.label?`<small class="named">${esc(s.label)}</small>`:""}${preview(s,doc)}
-   <div class="mono">${esc(addressOf(s))} · HTTP ${statusOf(s)}${s.latency!=null?` · ${s.latency} ms`:""}</div>
-   ${reverseLabel(s)}<small>Last seen ${esc(date(s.last))}</small>`;
-  tip.hidden=false;
-  const b=link.getBoundingClientRect();
-  tip.style.left=Math.max(8,Math.min(b.left,innerWidth-tip.offsetWidth-12))+"px";
-  tip.style.top=Math.max(8,b.bottom+tip.offsetHeight+10<innerHeight?b.bottom+8:b.top-tip.offsetHeight-8)+"px";
-}
-let previewKey=0;
-function hidePreview(){clearTimeout(tipTimer);previewKey++;$("#tip").hidden=true}
-for(const name of ["pointerover","focusin"])document.addEventListener(name,e=>{
-  const a=e.target.closest?.("a[data-site]");
-  if(!a||a.contains(e.relatedTarget)||e.pointerType==="touch")return;
-  hidePreview();tipTimer=setTimeout(()=>showPreview(a),400);
-});
-for(const name of ["pointerout","focusout"])document.addEventListener(name,e=>{
-  const a=e.target.closest?.("a[data-site]");
-  if(a&&!a.contains(e.relatedTarget))hidePreview();
-});
-window.addEventListener("scroll",hidePreview,true);
 function textField(k,label,value,opts=""){
   return `<label>${esc(label)}<input name="${k}" value="${esc(value)}" ${opts}></label>`;
 }
@@ -300,7 +271,7 @@ async function details(s){
   return `<a class="back" href="#${previous||"history"}">${icon("back")} Directory</a>
     <div class="heading"><div><h1>${esc(nameOf(s))}</h1>${s.label?`<p class="named">${esc(s.label)}</p>`:""}${endpoint(s,s.landing||s.url)}</div>${controls(s)}</div>
     <div class="split"><section class="panel"><div class="section">${badge(s)}${btn("recheck","Check now","scan","",s.id)}</div>
-      ${db.settings.previews?preview(s,detail.preview):""}
+      ${db.settings.previews?`<div class="shotBox" id="detailPicture" data-id="${s.id}">${preview(s,detail.preview)}</div>`:""}
       ${reverseLabel(s)}<dl>${[["First seen",date(s.first)],["Last seen",date(s.last)],["Last checked",date(s.checked)],
       ["Last HTTP status",statusOf(s)+" · "+(s.landing_mime||s.mime||"No type")],...(s.landing?[["Original address",s.url],["Original response","HTTP "+s.code]]:[]),["Response time",s.latency==null?"Unknown":s.latency+" ms"],
       ["Successful checks",`${s.successes} of ${s.checks}`],["Scheduled",s.monitored&&db.settings.scheduled&&db.ready?"Yes":"No"]].map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
@@ -420,7 +391,7 @@ function settingsView(){
   ${toggle("reverse_dns","Reverse DNS","Look up responding IPs through the container’s DNS resolver. Custom names stay separate.")}
   <p>Separate items with commas or line breaks. The saved scope covers ${num(db.addresses)} addresses and ${db.portCount} ports. Only scan networks you manage.</p></section>
   ${schedulePanel(c)}${accessPanel()}</div><div>
-  <section class="panel"><h2>Workspace</h2>${toggle("homepage","Personal homepage","Show favorites, an overview and draggable tiles when you sign in.")}${toggle("previews","Hover previews","Cache a text and layout preview of public pages. Turning this off clears previews.")}</section>
+  <section class="panel"><h2>Workspace</h2>${toggle("homepage","Personal homepage","Show favorites, an overview and draggable tiles when you sign in.")}${previewSettings(c)}</section>
   <section class="panel"><h2>Plugins</h2>${toggle("pihole","Pi-hole Sync","Adds Pi-hole Sync to Tools. Turning it off keeps your servers and backups.")}</section>
   <section class="panel" id="updates">${updatePanel(db.updates)}</section>
   <section class="panel" id="dataPanel"><h2>Data</h2>
@@ -485,6 +456,7 @@ async function render(keep=false){
   }
   if($("#results"))results();
   if($("#deviceRows"))deviceRows();
+  if(page==="site")loadDetailPicture();
 }
 async function reload(){await refresh();await render(true)}
 function go(where){
@@ -501,6 +473,7 @@ async function start(target){
 }
 async function action(b){
   const op=b.dataset.do,id=b.dataset.id,s=find(id);
+  if(op.startsWith("shot-"))return shotAction(op,id);
   if(op.startsWith("dns-"))return dnsAction(op,id);
   if(op.startsWith("devices-"))return deviceAction(op,id);
   switch(op){

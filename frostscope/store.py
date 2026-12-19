@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS host_names(
  resolved INTEGER);
 CREATE TABLE IF NOT EXISTS host_seen(
  ip TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS screenshots(
+ site INTEGER PRIMARY KEY, url TEXT NOT NULL, captured INTEGER, attempt INTEGER,
+ image BLOB, blocked INTEGER DEFAULT 0, error TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS dns_changes(
  id INTEGER PRIMARY KEY, ts INTEGER, address TEXT, node TEXT, ops TEXT, state TEXT, message TEXT,
  before_id INTEGER, after_id INTEGER);
@@ -120,6 +123,7 @@ def clear_inventory(db):
         "host_names",
         "host_seen",
         "network_history",
+        "screenshots",
     ):
         db.execute(f"DELETE FROM {table}")
     # Keep the saved interval and allow a full interval before the next scheduled scan.

@@ -130,7 +130,7 @@ dialog::backdrop{background:#030910ba;backdrop-filter:blur(3px)}
 #notice.bad{background:#442535;border-color:#aa546e}
 #notice{pointer-events:none}
 body:has(#settings) #notice{bottom:94px}
-#tip{position:fixed;pointer-events:none;z-index:15;width:min(345px,95vw);padding:15px;border-radius:14px;background:#10283f;border:1px solid #407394;box-shadow:0 18px 48px #0009}
+#tip{position:fixed;pointer-events:auto;max-height:90vh;overflow:auto;z-index:15;width:min(345px,95vw);padding:15px;border-radius:14px;background:#10283f;border:1px solid #407394;box-shadow:0 18px 48px #0009}
 #tip .section{margin-bottom:10px}#tip strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .snapshot,.fallback{background:#0a1b30;overflow:hidden;border-radius:8px;height:185px;position:relative;pointer-events:none;margin:10px 0}
 .snapshot iframe{width:240%;height:240%;transform:scale(.416667);transform-origin:0 0;border:0;background:white}
@@ -403,3 +403,20 @@ button.ipLink{padding:4px 0}
   #dnsServers .toolbar .danger{white-space:normal}
   .savedScans button{flex-wrap:wrap;gap:6px}
 }
+
+.shotBox{margin:12px 0;min-width:0;overflow-wrap:anywhere}
+.shotBox small{display:block;margin:7px 0}
+.shotDate{color:var(--ice)}
+.shotTools{gap:5px;margin:12px 0}
+.shotTools button{font-size:12px;padding:8px 10px}
+.shotImage{position:relative;display:block;width:100%;overflow:hidden;border:1px solid #33506b;background:#081321;padding:0;border-radius:9px;cursor:zoom-in}
+.shotImage img{display:block;width:100%;aspect-ratio:8/5;object-fit:contain}
+.shotImage span{display:flex;gap:5px;align-items:center;position:absolute;right:8px;bottom:8px;font-size:11px;padding:5px 8px;background:#0d2036e6;border-radius:6px;color:#fff}
+dialog:has(#largePicture){width:min(96vw,1240px)}
+#largePicture .shotImage{pointer-events:none}
+#largePicture .shotImage span{display:none}
+#largePicture .shotImage img{max-height:63vh}
+.shotOptions label{flex:1;min-width:0}
+.shotOptions .pair{flex-wrap:wrap;gap:10px}
+.shotOptions .pair label{flex-basis:135px}
+.shotOptions .row a{font-size:13px}

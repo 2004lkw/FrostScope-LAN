@@ -19,6 +19,7 @@ from . import (
     pihole,
     reachability,
     scope,
+    screenshots,
     services,
     timing,
     transfer,
@@ -57,6 +58,8 @@ def create(directory_path=None, password=None, scheduler=False):
     store = Store(directory_path or os.getenv("FROSTSCOPE_DATA", "data"))
     access = Access(store.path.parent, password)
     plugin = pihole.Plugin(store)
+    pictures = screenshots.Screenshots(store)
+    app.extensions["screenshots"] = pictures
     jobs = Jobs(store, plugin)
     updates = Updates(store, jobs, plugin)
     app.extensions.update(store=store, jobs=jobs, plugin=plugin, updates=updates, access=access)
@@ -213,6 +216,7 @@ def create(directory_path=None, password=None, scheduler=False):
                 ),
                 pingInfo=reachability.diagnosis() if cfg["ping"] else None,
                 pluginBusy=plugin.lock.locked(),
+                browser=pictures.available(),
                 addresses=len(addresses),
                 subnets=sorted(
                     {ip.rsplit(".", 1)[0] for ip in addresses},
@@ -286,6 +290,35 @@ def create(directory_path=None, password=None, scheduler=False):
                 )
             )
 
+    @app.route("/api/sites/<int:sid>/preview", methods=["GET", "POST"])
+    def preview(sid):
+        data = body() if request.method == "POST" else {}
+        if set(data) - {"force", "blocked"} or type(data.get("force", False)) is not bool:
+            raise ValueError("Choose a saved website to preview.")
+        with jobs.lock, store.open("blocked" in data) as db:
+            return jsonify(
+                pictures.state(
+                    db,
+                    sid,
+                    start=request.method == "POST" and "blocked" not in data,
+                    force=data.get("force", False),
+                    block=data.get("blocked"),
+                )
+            )
+
+    @app.get("/api/sites/<int:sid>/screenshot")
+    def screenshot(sid):
+        with store.open() as db:
+            state = pictures.state(db, sid)
+            if not state["captured"]:
+                abort(404)
+            image = db.execute(
+                "SELECT image FROM screenshots WHERE site=? AND captured=?", (sid, state["captured"])
+            ).fetchone()
+            if not image:
+                abort(404)
+            return app.response_class(image["image"], mimetype="image/png")
+
     @app.get("/api/sites/<int:sid>")
     def detail(sid):
         with store.open() as db:
@@ -318,6 +351,9 @@ def create(directory_path=None, password=None, scheduler=False):
             if "favorite" in data:
                 db.execute("UPDATE sites SET favorite=? WHERE id=?", (bool(data["favorite"]), sid))
             if "excluded" in data:
+                pictures.invalidate()
+                if data["excluded"]:
+                    db.execute("DELETE FROM screenshots WHERE site=?", (sid,))
                 cfg = settings(db)
                 text = old["ip"] + ":" + str(old["port"])
                 parts = scope.items(cfg["exclude"])
@@ -377,6 +413,12 @@ def create(directory_path=None, password=None, scheduler=False):
                 raise ValueError("Finish or stop the current scan before changing its scope.")
             if not cfg["previews"]:
                 db.execute("UPDATE sites SET preview=''")
+            if any(
+                cfg[k] != old[k] for k in ("ranges", "ports", "exclude", "previews", "screenshot_mode")
+            ):
+                pictures.invalidate()
+            if not cfg["previews"] or cfg["screenshot_mode"] == "off":
+                db.execute("DELETE FROM screenshots")
             if (
                 cfg["scheduled"]
                 and cfg["schedule_mode"] == "calendar"
@@ -489,6 +531,7 @@ def create(directory_path=None, password=None, scheduler=False):
                     "Wait for scans, DNS operations and updates to finish before clearing data."
                 )
             with store.open(True) as db:
+                pictures.invalidate()
                 clear_inventory(db)
                 app_log(db, "Inventory and scan history cleared.", "warning")
         return jsonify(ok=True)
@@ -568,5 +611,6 @@ def create(directory_path=None, password=None, scheduler=False):
             if updates.releases.state().get("failure"):
                 app_log(db, "An update failed its startup check. Automatic updates are paused.", "error")
         jobs.schedule()
+        pictures.schedule()
         updates.schedule()
     return app

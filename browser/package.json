@@ -1,0 +1,6 @@
+{
+  "name": "frostscope-browser",
+  "version": "0.6.0",
+  "private": true,
+  "dependencies": { "playwright-core": "1.66.1" }
+}

@@ -23,7 +23,7 @@ HTTP traffic includes your dashboard passphrase, session and directory data with
 
 ### Registry and Compose alternative
 
-Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.5.1`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.5.1 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.6.0`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.6.0 .` followed by `docker compose -f portainer-offline.yaml up -d`.
 
 ### Dashboard sign-in and changing an existing port
 
@@ -93,7 +93,18 @@ For redirects, FrostScope follows up to five safe hops on the same IP, including
 
 Use **Websites** for the combined directory and **All-time seen** for every record, including excluded and offline sites. Search names, notes, categories, IP addresses, HTTP statuses and ports. Select the information icon to see the site’s timeline, label it, add notes, or run a check for just that site. All external website links open in a new tab.
 
-Star a site to add it to **Home** and drag favorite tiles to reorder them. Disable **Personal homepage** to hide Home and its overview. Turn off the separate **Hover previews** setting to clear cached previews. Previews use a stripped-down reconstruction of the first part of a page. No site scripts, credentials, images or remote styles are loaded. Login-only and JavaScript-rendered sites may show just metadata. Discovery accepts self-signed HTTPS responses without trusting those certificates for authenticated operations.
+Star a site to add it to **Home** and drag favorite tiles to reorder them. Disable **Personal homepage** to hide Home and its overview.
+
+### Website screenshots
+
+The basic stack works on its own with lightweight page excerpts. For rendered screenshots, install the optional Chromium service once. The dashboard and its signed in-app updates work with either setup.
+
+- **New install** — Use [compose-browser.yaml](compose-browser.yaml) for a registry install. For offline Portainer, import both `FrostScope-ARCH.tar.gz` and `FrostScope-browser-ARCH.tar.gz` for your architecture, then use [portainer-browser.yaml](portainer-browser.yaml). The IP address and port options are the same as above.
+- **Existing install** — Back up the volume, install the dashboard update, and import the browser archive if using offline images. In your existing stack editor, copy the `frostscope-browser` service, add the browser dependency and the `frostscope-browser:/run/frostscope:ro` mount under the dashboard, and add the named volume at the bottom as shown in the matching file. Keep your existing dashboard image, port, volume, settings and stack name. Redeploy when idle. In-app updates cannot create containers.
+- **Settings → Workspace** shows **Browser connected** when the shared socket exists. Hover over a monitored website or tap its eye button. Select an image to enlarge it. Details include the capture time, refresh button and a per-site opt-out. With **Approve per site**, use **Capture screenshot** for each desired site.
+- **Refresh every (hours)** defaults to 24 hours for previously captured sites. Set 0 to refresh manually. The latest successful capture remains available offline. **Excerpts only** clears screenshots. Disabling website previews clears both screenshots and excerpts. Images are private to the dashboard and included in database backups. The image cache is capped at 96 MiB.
+
+The browser has no network, published port, Docker socket or inventory mount. It runs as a non-root process in a dedicated container. FrostScope supplies the verified page and permitted same-origin static assets over a shared Unix socket. It sends anonymous GET requests without saved browser sessions. Private HTTPS sites can use self-signed certificates for these anonymous requests. The site may show a login screen. External fonts, remote scripts, interactive logins, API calls and unsupported redirects may leave some pages incomplete. Choose per-site approval for sensitive devices. Use a current browser image and keep your host patched.
 
 **Export** downloads a CSV or self-contained HTML file for either the filtered list or all known websites. **Scan history** shows the latest 100 runs, while **Activity** shows 250 recent changes. The site’s own history is retained. A database grows with use, so monitor volume free space.
 
@@ -158,7 +169,7 @@ For a one-time administrator reset on redeployment, the optional container envir
 
 ### First upgrade from 0.1.0
 
-Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.5.1`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
+Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.6.0`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
 
 ### In-app updates
 

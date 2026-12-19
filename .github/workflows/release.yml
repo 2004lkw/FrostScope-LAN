@@ -43,9 +43,18 @@ jobs:
             docker run --rm --platform "linux/$arch" "$img" python -c 'import secrets; from frostscope.app import create; assert create(password=secrets.token_urlsafe()).test_client().get("/").status_code==200'
           done
           docker buildx build --platform linux/amd64,linux/arm64 -t "$img" --push .
-          sha256sum *.tar.gz *.fsu compose.yaml portainer-offline.yaml > SHA256SUMS
+      - name: Publish the optional offline browser
+        run: |
+          set -euo pipefail
+          image="ghcr.io/2004lkw/frostscope-lan:browser-0.6.0"
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" -t "$image" --output "type=docker,dest=FrostScope-browser-$arch.tar" browser
+            gzip -1 "FrostScope-browser-$arch.tar"
+          done
+          docker buildx build --platform linux/amd64,linux/arm64 -t "$image" --push browser
+          sha256sum *.tar.gz *.fsu compose.yaml portainer-offline.yaml compose-browser.yaml portainer-browser.yaml > SHA256SUMS
       - name: Publish release files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "FrostScope $GITHUB_REF_NAME" --notes-file RELEASE.md FrostScope-*.tar.gz FrostScope-*.fsu SHA256SUMS compose.yaml portainer-offline.yaml
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "FrostScope $GITHUB_REF_NAME" --notes-file RELEASE.md FrostScope-*.tar.gz FrostScope-*.fsu SHA256SUMS compose.yaml portainer-offline.yaml compose-browser.yaml portainer-browser.yaml
