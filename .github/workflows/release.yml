@@ -43,15 +43,15 @@ jobs:
             docker run --rm --platform "linux/$arch" "$img" python -c 'import secrets; from frostscope.app import create; assert create(password=secrets.token_urlsafe()).test_client().get("/").status_code==200'
           done
           docker buildx build --platform linux/amd64,linux/arm64 -t "$img" --push .
-      - name: Publish the optional offline browser
+      - name: Attach the verified browser archives
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          image="ghcr.io/2004lkw/frostscope-lan:browser-0.6.0"
+          gh release download v0.6.0 -p 'FrostScope-browser-*.tar.gz' -p SHA256SUMS
           for arch in amd64 arm64; do
-            docker buildx build --platform "linux/$arch" -t "$image" --output "type=docker,dest=FrostScope-browser-$arch.tar" browser
-            gzip -1 "FrostScope-browser-$arch.tar"
+            grep -F "  FrostScope-browser-$arch.tar.gz" SHA256SUMS | sha256sum --check -
           done
-          docker buildx build --platform linux/amd64,linux/arm64 -t "$image" --push browser
           sha256sum *.tar.gz *.fsu compose.yaml portainer-offline.yaml compose-browser.yaml portainer-browser.yaml > SHA256SUMS
       - name: Publish release files
         env:

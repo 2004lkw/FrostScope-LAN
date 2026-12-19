@@ -2,7 +2,7 @@
 
 let mapSubnet = "all", mapLimit = 16;
 let hosts = new Map();
-const mapLayers = {web:true, services:true, ping:true, dns:true};
+const mapLayers = {web:true, services:true, ping:true, dns:true, unifi:true};
 const subnetOf = ip => ip.slice(0,ip.lastIndexOf("."));
 const subnetOptions = (selected,nets=networkNets) => opt("all","All networks",selected) +
   nets.map(net=>opt(net,net+".0/24",selected)).join("");
@@ -16,17 +16,20 @@ function pingLabel(h) {
 
 function addressLabel(h) {
   if (h.excluded) return h.ip + " · Excluded";
-  return [h.ip,...(h.labels||[]),h.hostname,...(h.dns_aliases||[]),pingLabel(h),h.web.length ? "Web " + h.web.map(w=>w.port).join(", ") : "",
+  return [h.ip,insightText(h),...(h.labels||[]),h.hostname,...(h.dns_aliases||[]),pingLabel(h),h.web.length ? "Web " + h.web.map(w=>w.port).join(", ") : "",
     ...h.services.map(s=>s.name+" "+s.port)].filter(Boolean).join(" · ");
 }
 
-function cellColor(h) {
+function cellColor(h){
+  return responseColor(h)+(mapLayers.unifi&&h.unifi?.live?" unifiMark":"");
+}
+function responseColor(h) {
   if (h.excluded) return "denied";
   const channels = [];
   if (h.web.length && mapLayers.web) channels.push("web");
   if (h.services.length && mapLayers.services) channels.push("services");
   if (h.ping === "reply" && mapLayers.ping) channels.push("ping");
-  if (mapLayers.dns && (h.hostname||h.dns_aliases?.length))
+  if (mapLayers.dns && hasDns(h))
     return (channels.length?"lit "+channels.join("-"):h.status==="No response"?"silent":h.status==="Responding"?"filtered":"untested")+" dnsMark";
   if (channels.length) return "lit " + channels.join("-");
   if (h.status === "Responding") return "filtered";
@@ -76,8 +79,9 @@ function networkSummary() {
   const count = fn=>num(selected.filter(fn).length);
   const totals = {web:count(h=>h.web.length),services:count(h=>h.services.length),ping:count(h=>h.ping==="reply")};
   if(selected.some(h=>h.ping==="unavailable")&&!selected.some(h=>["reply","silent"].includes(h.ping)))totals.ping="Unavailable";
-  totals.dns=count(h=>h.hostname||h.dns_aliases?.length);
-  const layers = [["web","Web",true],["services","Services",servicesOn()],["ping","Ping",pingOn()],["dns","DNS",db.settings.reverse_dns||db.settings.pihole]]
+  totals.dns=count(hasDns);
+  totals.unifi=count(h=>h.unifi?.live);
+  const layers = [["web","Web",true],["services","Services",servicesOn()],["ping","Ping",pingOn()],["dns","DNS",db.settings.reverse_dns||db.settings.pihole||db.settings.unifi],["unifi","UniFi",db.settings.unifi]]
     .filter(([, ,enabled])=>enabled)
     .map(([k,label])=>`<label class="layer ${k}"><input type="checkbox" data-layer="${k}"
       aria-label="${label}" ${mapLayers[k]?"checked":""}><i></i>${label} <b>${totals[k]}</b></label>`).join("");
@@ -115,14 +119,15 @@ function networkDetails(ip) {
   if (!h) return;
   const web=h.web.map(siteAt).filter(Boolean);
   const names=h.labels||[];
-  showDialog(ip, `<div class="hostDetail"><p>${esc([...new Set(names)].join(" · "))}</p>
+  showDialog(ip, `<div class="hostDetail"><div class="row wrap">${deviceStar(ip)}${names.length?`<p>${esc([...new Set(names)].join(" · "))}</p>`:""}</div>
     <div class="row wrap"><span class="pill ${h.status==="Responding"?"online":""}">${h.status}</span>
     ${h.excluded?"":esc(pingLabel(h))}</div>
     ${h.last_seen?`<small>First seen ${esc(date(h.first_seen))} · Last seen ${esc(date(h.last_seen))}</small>`:""}
     ${h.hostname?`<h3>Reverse DNS</h3>${reverseLabel(h)}<small>Last resolved ${esc(date(h.named_at))}</small>`:""}
     ${h.dns_aliases?.length?`<h3>Saved Pi-hole names</h3>${esc(h.dns_aliases.join(" · "))}`:""}
+    ${insightDetails(h)}
     ${h.checked?`<small>Checked ${esc(date(h.checked))} · Last reply ${esc(date(h.last))}</small>`:""}
-    ${h.excluded?"":`<h3>Websites</h3>${web.map(s=>`<div class="event">${webAt(s,s.label||nameOf(s))}${snapshot?`<span>Port ${s.port}</span>`:`<a href="#site/${s.id}" data-do="close">Port ${s.port} · Details</a>`}</div>`).join("")||"<small>No responding websites</small>"}
+    ${h.excluded?"":`<h3>Websites</h3>${web.map(s=>`<div class="event"><div class="row">${snapshot?"":btn("devices-site",(s.favorite?"Remove favorite website ":"Favorite website ")+s.port,"star","only quiet "+(s.favorite?"gold":""),s.id)}${webAt(s,s.label||nameOf(s))}</div>${snapshot?`<span>Port ${s.port}</span>`:`<a href="#site/${s.id}" data-do="close">Port ${s.port} · Details</a>`}</div>`).join("")||"<small>No responding websites</small>"}
     ${servicesOn()?`<h3>Services</h3>${h.services.map(s=>`<div class="event"><b>${esc(s.name)}</b><span>${s.port}/${s.transport} · ${s.transport==="UDP"?"SNMPv3 reply":"TCP open"}</span></div>`).join("")||"<small>No responding services</small>"}`:""}`}
   </div>`);
 }

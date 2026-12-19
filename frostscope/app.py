@@ -23,6 +23,7 @@ from . import (
     services,
     timing,
     transfer,
+    unifi,
 )
 from .access import Access
 from .jobs import Jobs
@@ -61,7 +62,9 @@ def create(directory_path=None, password=None, scheduler=False):
     pictures = screenshots.Screenshots(store)
     app.extensions["screenshots"] = pictures
     jobs = Jobs(store, plugin)
-    updates = Updates(store, jobs, plugin)
+    insights = unifi.Insights(store)
+    app.extensions["insights"] = insights
+    updates = Updates(store, jobs, plugin, insights)
     app.extensions.update(store=store, jobs=jobs, plugin=plugin, updates=updates, access=access)
     failures = deque()
     auth_lock = threading.Lock()
@@ -196,11 +199,16 @@ def create(directory_path=None, password=None, scheduler=False):
             return jsonify(
                 settings=cfg,
                 serviceCatalog=catalog.options(db, cfg),
-                exportFields=transfer.REPORT_FIELDS,
+                exportFields=transfer.report_fields(cfg["unifi"]),
+                unifiBusy=cfg["unifi"] and insights.lock.locked(),
+                unifiRevision=get(db, "unifi_revision", 0) if cfg["unifi"] else 0,
                 passwordSource=access.source,
                 updates=updates.status(db),
                 version=VERSION,
                 sites=sites,
+                deviceFavorites=[
+                    row[0] for row in db.execute("SELECT ip FROM host_favorites ORDER BY created, rowid")
+                ],
                 ready=get(db, "ready", False),
                 next=jobs.next_run(db),
                 active=jobs.active,
@@ -250,6 +258,22 @@ def create(directory_path=None, password=None, scheduler=False):
     def saved_map(rid):
         with store.open() as db:
             return jsonify(network_history.read(db, rid))
+
+    @app.post("/api/network/favorite")
+    def favorite_device():
+        data = body()
+        ip = str(scope.private(str(data.get("ip", ""))))
+        favorite = data.get("favorite")
+        if type(favorite) is not bool:
+            raise ValueError("Choose whether to favorite this device.")
+        with store.open(True) as db:
+            if favorite:
+                if ip not in scope.ips(settings(db)["ranges"]):
+                    raise ValueError("Choose an address in Full network.")
+                db.execute("INSERT OR IGNORE INTO host_favorites VALUES(?,?)", (ip, now()))
+            else:
+                db.execute("DELETE FROM host_favorites WHERE ip=?", (ip,))
+        return jsonify(ok=True)
 
     @app.get("/api/network")
     def network_map():
@@ -386,6 +410,8 @@ def create(directory_path=None, password=None, scheduler=False):
         with jobs.lock, store.open(True) as db:
             old = settings(db)
             cfg = scope.validate(catalog.merge(old, incoming))
+            if insights.lock.locked() and any(cfg[k] != old[k] for k in ("unifi", "ranges", "exclude")):
+                raise ValueError("Wait for the UniFi refresh to finish.")
             if plugin.lock.locked() and not cfg["pihole"]:
                 raise ValueError("Wait for Pi-hole Sync to finish.")
             if not cfg["pihole"]:
@@ -491,7 +517,9 @@ def create(directory_path=None, password=None, scheduler=False):
                         raise ValueError("Select network addresses.")
                     selected_ips = set(addresses)
                     hosts = [h for h in hosts if h["ip"] in selected_ips]
-                return transfer.network_file(hosts, fmt, columns, data.get("subnet"), snapshot)
+                return transfer.network_file(
+                    hosts, fmt, columns, data.get("subnet"), snapshot, settings(db)["unifi"]
+                )
             if report == "services":
                 if not settings(db)["services"]:
                     abort(404)
@@ -526,10 +554,14 @@ def create(directory_path=None, password=None, scheduler=False):
         if body().get("confirmation") != "CLEAR":
             raise ValueError("Type CLEAR to confirm.")
         with jobs.lock:
-            if jobs.active or plugin.lock.locked() or updates.lock.locked() or jobs.restarting:
-                raise ValueError(
-                    "Wait for scans, DNS operations and updates to finish before clearing data."
-                )
+            if (
+                jobs.active
+                or plugin.lock.locked()
+                or insights.lock.locked()
+                or updates.lock.locked()
+                or jobs.restarting
+            ):
+                raise ValueError("Wait for scans, plugins and updates to finish before clearing data.")
             with store.open(True) as db:
                 pictures.invalidate()
                 clear_inventory(db)
@@ -543,6 +575,15 @@ def create(directory_path=None, password=None, scheduler=False):
             return transfer.download(
                 "frostscope.sqlite3", destination.serialize(), "application/octet-stream"
             )
+
+    @app.route("/api/unifi", methods=["GET", "POST"])
+    def consoles():
+        with store.open() as db:
+            if not settings(db)["unifi"]:
+                abort(404)
+            if request.method in ("GET", "HEAD"):
+                return jsonify(insights.view(db))
+        return jsonify(insights.act(body()))
 
     @app.get("/api/pihole")
     def dns():
@@ -610,6 +651,7 @@ def create(directory_path=None, password=None, scheduler=False):
             app_log(db, f"FrostScope v{VERSION} started.")
             if updates.releases.state().get("failure"):
                 app_log(db, "An update failed its startup check. Automatic updates are paused.", "error")
+        insights.schedule()
         jobs.schedule()
         pictures.schedule()
         updates.schedule()

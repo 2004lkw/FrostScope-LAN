@@ -105,11 +105,15 @@ def latest():
 
 
 class Updates:
-    def __init__(self, store, jobs, plugin):
+    def __init__(self, store, jobs, plugin, insights=None):
+        self.insights = insights
         self.store, self.jobs, self.plugin = store, jobs, plugin
         self.lock = threading.Lock()
         self.enabled = "FROSTSCOPE_BASE" in os.environ
         self.releases = Releases(store.path.parent, os.getenv("FROSTSCOPE_BASE", VERSION))
+
+    def plugins_busy(self):
+        return self.plugin.lock.locked() or (self.insights is not None and self.insights.lock.locked())
 
     def status(self, db):
         state = self.releases.state()
@@ -188,7 +192,7 @@ class Updates:
                 if (
                     info["available"]
                     and info["compatible"]
-                    and not (self.jobs.active or self.plugin.lock.locked())
+                    and not (self.jobs.active or self.plugins_busy())
                 ):
                     self.stage(info, info["latest"], False, automatic=True)
             else:
@@ -197,8 +201,8 @@ class Updates:
             self.lock.release()
 
     def stage(self, info, target, rollback, automatic=False):
-        if self.jobs.active or self.plugin.lock.locked():
-            raise ValueError("Wait for the active scan or Pi-hole operation to finish.")
+        if self.jobs.active or self.plugins_busy():
+            raise ValueError("Wait for the active scan or plugin operation to finish.")
         try:
             if rollback:
                 if not target or target != info["previous"]:
@@ -221,10 +225,10 @@ class Updates:
                     raise ReleaseError(message) from exc
                 atomic(self.releases.bundle(target), blob)
             with self.jobs.lock:
-                if self.jobs.active or self.plugin.lock.locked():
+                if self.jobs.active or self.plugins_busy():
                     if automatic:
                         return
-                    raise ValueError("Wait for the active scan or Pi-hole operation to finish.")
+                    raise ValueError("Wait for the active scan or plugin operation to finish.")
                 state = self.releases.state()
                 if state["current"] != VERSION or state.get("pending"):
                     raise ValueError("Application changed. Reload and try again.")

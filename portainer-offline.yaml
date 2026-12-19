@@ -1,6 +1,6 @@
 services:
   frostscope:
-    image: ghcr.io/2004lkw/frostscope-lan:0.6.0
+    image: ghcr.io/2004lkw/frostscope-lan:0.7.0
     pull_policy: never
     restart: unless-stopped
     ports:

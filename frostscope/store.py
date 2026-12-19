@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS pings(
 CREATE TABLE IF NOT EXISTS network_history(
  run INTEGER PRIMARY KEY, ts INTEGER NOT NULL, responding INTEGER NOT NULL, data BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS network_history_time ON network_history(ts,run);
+CREATE TABLE IF NOT EXISTS host_favorites(ip TEXT PRIMARY KEY, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS host_names(
  ip TEXT PRIMARY KEY, hostname TEXT NOT NULL, state TEXT NOT NULL, checked INTEGER NOT NULL,
  resolved INTEGER);
@@ -60,6 +61,16 @@ CREATE TABLE IF NOT EXISTS host_seen(
 CREATE TABLE IF NOT EXISTS screenshots(
  site INTEGER PRIMARY KEY, url TEXT NOT NULL, captured INTEGER, attempt INTEGER,
  image BLOB, blocked INTEGER DEFAULT 0, error TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS unifi_state(
+ controller TEXT PRIMARY KEY, checked INTEGER, success INTEGER, error TEXT, notice TEXT, sites INTEGER);
+CREATE TABLE IF NOT EXISTS unifi_clients(
+ controller TEXT, site TEXT, ip TEXT, identity TEXT, details TEXT, present INTEGER, last INTEGER,
+ PRIMARY KEY(controller,site,ip,identity));
+CREATE TABLE IF NOT EXISTS unifi_dns(
+ controller TEXT, site TEXT, ip TEXT, name TEXT,
+ PRIMARY KEY(controller,site,ip,name));
+CREATE TABLE IF NOT EXISTS unifi_changes(
+ id INTEGER PRIMARY KEY, controller TEXT, ts INTEGER, ip TEXT, message TEXT);
 CREATE TABLE IF NOT EXISTS dns_changes(
  id INTEGER PRIMARY KEY, ts INTEGER, address TEXT, node TEXT, ops TEXT, state TEXT, message TEXT,
  before_id INTEGER, after_id INTEGER);
@@ -122,6 +133,11 @@ def clear_inventory(db):
         "pings",
         "host_names",
         "host_seen",
+        "host_favorites",
+        "unifi_state",
+        "unifi_clients",
+        "unifi_dns",
+        "unifi_changes",
         "network_history",
         "screenshots",
     ):

@@ -2,7 +2,7 @@
 
 // Local drafts are never sent to Pi-hole until the user confirms a server-by-server review.
 function newDnsState(){
-  return {tab:"",info:null,ops:[],slots:[],picked:new Set(),term:"",filter:"all",limit:100,restore:[],token:null};
+  return {tab:"",info:null,ops:[],slots:[],picked:new Set(),term:"",age:"all",filter:"all",limit:100,restore:[],token:null};
 }
 let dnsUI=newDnsState();
 function resetDNS(){dnsUI=newDnsState()}
@@ -56,6 +56,7 @@ function recordPanel(info){
     <div class="toolbar"><div class="search">${icon("search")}
       <input id="dnsSearch" type="search" aria-label="Search DNS records" placeholder="Search hostname, IP or alias" value="${esc(ui.term)}"></div>
       <select id="dnsFilter" aria-label="Record status">${options.map(k=>opt(k,k==="all"?"All statuses":k==="Offline"?"Offline server":k,ui.filter)).join("")}</select>
+      <select id="dnsAge" aria-label="Last seen">${[["all","Any last seen"],["7","Older than 7 days"],["30","Older than 30 days"],["90","Older than 90 days"],["never","Never seen in scope"],["other","Untracked or uncertain"]].map(([k,label])=>opt(k,label,ui.age)).join("")}</select>
       ${info.busy?"":btn("dns-bulk","Delete selected",null,"danger")}</div>
     <div id="dnsMatrix">${matrix()}</div>`;
 }
@@ -70,13 +71,35 @@ function draftPanel(){
     ${!info.time?"<small>Fetch & compare before reviewing.</small>":""}`;
 }
 function opLine(o){
-  return `<b class="${o.action==="add"?"online":"offline"}">${o.action==="add"?"Add":"Delete"}</b> ${esc(dnsText(o))}`;
+  const match=o.action==="delete"?dnsUI.info.records.find(r=>dnsKey(r)===dnsKey(o)):null;
+  const note=match?`<small>${esc([seenLabel(match),...match.seen_by,match.uncertain?"Check mapping":""].filter(Boolean).join(" · "))}</small>`:"";
+  return `<b class="${o.action==="add"?"online":"offline"}">${o.action==="add"?"Add":"Delete"}</b> ${esc(dnsText(o))}${note}`;
+}
+
+function seenLabel(r){
+  return r.last_seen?age(r.last_seen):!r.tracked?"Untracked":r.uncertain?"Uncertain":"Never seen";
+}
+function inAgeRange(r,key){
+  if(key==="all")return true;
+  if(!r.tracked||r.uncertain)return key==="other";
+  if(key==="never")return !r.last_seen;
+  return key!=="other"&&r.last_seen&&r.last_seen<Date.now()/1000-Number(key)*86400;
+}
+function showEvidence(r){
+  const ips=r.addresses.join(", ");
+  return showDialog(r.name,`<p>${esc(r.kind+" · "+r.value)}</p>
+    ${ips?`<p>Matched IP · ${esc(ips)}</p>`:""}
+    <p>Observations follow the IP address. A DNS record alone does not prove the device responded. An address can be reassigned.</p>
+    ${r.uncertain?"<p class='networkAlert'>Check this mapping. Records conflict, resolve to multiple addresses or have an unresolved alias.</p>":""}
+    ${!r.tracked?"<p>This address is excluded, outside the configured ranges or has no matching IPv4 address.</p>":""}
+    ${r.evidence.map(e=>`<div class="event"><div><b>${esc(e.source)}</b><small>${esc(e.ip)}</small></div>${esc(date(e.ts))}</div>`).join("")||"<small>No saved replies for this address.</small>"}`);
 }
 
 function matrix(){
   const ui=dnsUI, info=ui.info;
   const rows=info.records.map((r,i)=>[r,i]).filter(([r])=>{
-    if(!dnsText(r).toLowerCase().includes(ui.term.trim().toLowerCase()))return false;
+    if(!inAgeRange(r,ui.age))return false;
+    if(![dnsText(r),...r.seen_by,...r.addresses].join(" ").toLowerCase().includes(ui.term.trim().toLowerCase()))return false;
     if(ui.filter==="Offline")return info.nodes.some(n=>!n.online);
     if(ui.filter==="Held")return r.held;
     return ui.filter==="all"||ui.filter===r.status;
@@ -91,15 +114,19 @@ function matrix(){
   };
   const action=i=>info.busy?"":`<div class="row wrap">${btn("dns-edit","Edit",null,"quiet",i)}
        ${btn("dns-delete","Delete",null,"quiet danger",i)}</div>`;
-  return `<div class="section"><small>${num(rows.length)} records · ${num(ui.picked.size)} selected</small></div>
+  return `<div class="section"><small>${num(rows.length)} ${rows.length===1?"record":"records"} · ${num(ui.picked.size)} selected</small></div>
     <div class="tablebox"><table><thead><tr><th><input id="dnsSelect" type="checkbox" aria-label="Select visible records"
       ${rows.slice(0,ui.limit).every(([r])=>ui.picked.has(dnsKey(r)))?"checked":""}></th>
-      <th>Hostname</th><th>Type</th><th>Value</th><th>Status</th>${info.nodes.map(n=>
+      <th>Hostname</th><th>Type</th><th>Value</th><th>Last seen</th><th>Seen by</th><th>Status</th>${info.nodes.map(n=>
         `<th title="${esc(n.address)}">${esc(n.node)}<small class="${n.online?"online":"missing"}">${n.online?"Online":info.time?"Offline":"Not checked"}</small></th>`).join("")}<th></th></tr></thead>
     <tbody>${rows.slice(0,ui.limit).map(([r,i])=>`<tr>
       <td><input type="checkbox" data-pick="${i}" aria-label="Select ${esc(dnsText(r))}" ${ui.picked.has(dnsKey(r))?"checked":""}></td>
       <td><b>${esc(r.name)}</b>${r.held?"<small>Held from sync</small>":""}</td>
       <td>${esc(r.kind)}</td><td class="mono">${esc(r.value)}</td>
+      <td>${btn("dns-seen",seenLabel(r),null,"quiet ipLink",i)}
+        ${r.last_seen?`<small>${esc(date(r.last_seen))}</small>`:""}
+        ${r.uncertain?"<small class='missing'>Check mapping</small>":r.last_seen&&!r.tracked?"<small>Untracked</small>":""}</td>
+      <td>${esc(r.seen_by.join(", ")||"—")}</td>
       <td>${r.clashes.length?btn("dns-conflict","Conflict",null,"danger",i):`<span class="pill ${r.status==="Synced"?"online":"missing"}">${r.status==="Offline"?"Unverified":r.status}</span>`}</td>
       ${info.nodes.map(n=>cell(n,r)).join("")}<td>${action(i)}</td></tr>`).join("")}</tbody></table></div>
       ${rows.length>ui.limit?btn("dns-more","Show more records","plus"):""}`;
@@ -163,6 +190,7 @@ async function reviewDNS(mode,id){
 
 async function dnsAction(op,id){
   const ui=dnsUI,info=ui.info,i=Number(id),row=info.records[i];
+  if(op==="dns-seen")return showEvidence(row);
   if(op==="dns-tab"){ui.tab=id;return render(true)}
   if(op==="dns-more"){ui.limit+=100;$("#dnsMatrix").innerHTML=matrix();return}
   if(info.busy)throw new Error("Wait for Pi-hole Sync to finish.");
@@ -208,7 +236,7 @@ async function dnsAction(op,id){
 
 document.addEventListener("input",e=>{
   if(e.target.id==="dnsSearch"){
-    dnsUI.term=e.target.value;dnsUI.limit=100;$("#dnsMatrix").innerHTML=matrix();
+    dnsUI.picked.clear();dnsUI.term=e.target.value;dnsUI.limit=100;$("#dnsMatrix").innerHTML=matrix();
   }
 });
 document.addEventListener("change",e=>{
@@ -217,7 +245,7 @@ document.addEventListener("change",e=>{
     ui.slots=[...document.querySelectorAll("#dnsServers [data-write]:checked")].map(x=>Number(x.dataset.write));
     return;
   }
-  if(el.id==="dnsFilter"){ui.filter=el.value;ui.limit=100}
+  if(el.id==="dnsFilter"||el.id==="dnsAge"){ui.picked.clear();ui[el.id==="dnsAge"?"age":"filter"]=el.value;ui.limit=100}
   else if(el.matches("[data-pick], #dnsSelect")){
     const picks=el.id==="dnsSelect"?document.querySelectorAll("[data-pick]"):[el];
     for(const x of picks){

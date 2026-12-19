@@ -117,9 +117,10 @@ def public(server):
 
 
 class ServerList:
-    def __init__(self, directory):
-        self.file = directory / "pihole-servers.enc"
-        self.key = directory / "pihole-servers.key"
+    def __init__(self, directory, prefix="pihole-servers", label="Pi-hole"):
+        self.file = directory / (prefix + ".enc")
+        self.key = directory / (prefix + ".key")
+        self.label = label
 
     def read(self):
         try:
@@ -131,16 +132,18 @@ class ServerList:
             return json.loads(config), hashlib.sha256(payload).hexdigest()
         except (OSError, InvalidToken, ValueError):
             raise ValueError(
-                "Cannot unlock Pi-hole servers. Restore the matching server file and key from the data volume."
+                f"Cannot unlock {self.label} servers. Restore the matching server file and key from the data volume."
             ) from None
 
     def write(self, servers):
         try:
             if not self.key.exists():
                 if self.file.exists():
-                    raise ValueError("Restore the Pi-hole server key from the data volume.")
+                    raise ValueError(f"Restore the {self.label} server key from the data volume.")
                 atomic(self.key, Fernet.generate_key())
             cipher = Fernet(self.key.read_bytes())
             atomic(self.file, cipher.encrypt(json.dumps(servers).encode()))
         except OSError:
-            raise ValueError("Cannot save Pi-hole servers. Check the data volume permissions.") from None
+            raise ValueError(
+                f"Cannot save {self.label} servers. Check the data volume permissions."
+            ) from None

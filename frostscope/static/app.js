@@ -5,6 +5,7 @@ const num=v=>Number(v).toLocaleString();
 const date=v=>v?new Date(v*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Never";
 const age=v=>{let d=Math.max(0,Date.now()/1000-v);return !v?"Never":d<60?"Just now":d<3600?Math.floor(d/60)+" min ago":d<86400?Math.floor(d/3600)+" hr ago":Math.floor(d/86400)+" days ago"};
 const paths={
+ unifi:"M3 8q9-8 18 0M6 12q6-6 12 0M9 16q3-3 6 0M11 20h2",
  eye:"M2 12q10-16 20 0Q12 28 2 12ZM8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0",
  devices:"M3 4h18v12H3zM8 20h8M12 16v4M6 8h2m3 0h7M6 12h2m3 0h7",
  logs:"M4 3h16v18H4zM8 8h8M8 12h8M8 16h4",
@@ -82,7 +83,7 @@ function resetDialog(){
 }
 function lock(){
   setMenu(false);
-  resetDNS();hosts.clear();snapshot=null;historyPage=[];$("#page").replaceChildren();$("#modal").replaceChildren();
+  resetDNS();resetInsights();hosts.clear();snapshot=null;historyPage=[];$("#page").replaceChildren();$("#modal").replaceChildren();
   db=null;$("#app").hidden=true;$("#access").hidden=false;$("#modal").close();hidePreview();$("#login input:enabled").focus();
 }
 async function api(path,data,file=false){
@@ -130,13 +131,13 @@ document.addEventListener("keydown",e=>{
 
 function sidebar(){
   // Keep the drawer and its scroll position intact while live results change.
-  const rail=$("#sidebar"), layout=[db.version,db.settings.homepage,db.settings.services,db.settings.pihole].join("/");
+  const rail=$("#sidebar"), layout=[db.version,db.settings.homepage,db.settings.services,db.settings.pihole,db.settings.unifi].join("/");
   if(rail.dataset.layout!==layout){
     const scroll=rail.scrollTop;
     const links=[...(db.settings.homepage?[["home","Home"]]:[]),["sites","Websites"],
       ...(db.settings.services?[["services","Services","Ports on known devices"]]:[]),
       ["devices","Full network"],["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
-      ["scan","Targeted scan"],...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[])];
+      ["scan","Targeted scan"],...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[]),...(db.settings.unifi?[["unifi","UniFi Insights"]]:[])];
     const nav=([k,t,hint])=>`<a href="#${k}">${icon(k)}${hint?`<span>${t}<span class="navHint">${hint}</span></span>`:t}${k==="sites"?'<small id="websiteCount"></small>':""}</a>`;
     rail.innerHTML=`<div class="brand"><img src="/assets/mark.svg" alt="">FrostScope${btn("menu-close","Close menu","close","mobile only quiet")}</div><nav>
       <h4>Workspace</h4>${links.map(v=>(v[0]==="scan"?"<h4>Tools</h4>":"")+nav(v)).join("")}
@@ -205,7 +206,9 @@ function directoryView(home){
    </section>`:heading(page==="history"?"All-time seen":"Websites",page==="history"?"Every recorded service, including excluded and offline addresses.":"Your combined web directory. Error responses are included.",btn("target","Targeted scan","scan"));
   const progress=scanProgress();
   const favs=home?db.sites.filter(s=>s.favorite):[];
-  const favBlock=home?`<section><div class="section"><h2>${icon("star")} Favorites</h2><small>${favs.length?"Drag tiles to reorder":"Star a website to pin it here"}</small></div>
+  const pinned=home?db.deviceFavorites.map(deviceCard).join(""):"";
+  const favBlock=home?`<section><div class="section"><h2>${icon("star")} Favorites</h2><small>${favs.length?"Drag tiles to reorder":pinned?"":"Star a website or a device in Full network to pin it here"}</small></div>
+   ${pinned?`<div class="cards pinnedDevices">${pinned}</div>`:""}
    ${favs.length?`<div class="cards" id="favorites">${favs.map(s=>card(s,true)).join("")}</div>`:""}</section>`:"";
   const networks=[...new Set(db.sites.map(s=>s.ip.split(".").slice(0,3).join(".")))].sort();
   if(!networks.includes(net))net="";
@@ -392,7 +395,7 @@ function settingsView(){
   <p>Separate items with commas or line breaks. The saved scope covers ${num(db.addresses)} addresses and ${db.portCount} ports. Only scan networks you manage.</p></section>
   ${schedulePanel(c)}${accessPanel()}</div><div>
   <section class="panel"><h2>Workspace</h2>${toggle("homepage","Personal homepage","Show favorites, an overview and draggable tiles when you sign in.")}${previewSettings(c)}</section>
-  <section class="panel"><h2>Plugins</h2>${toggle("pihole","Pi-hole Sync","Adds Pi-hole Sync to Tools. Turning it off keeps your servers and backups.")}</section>
+  <section class="panel"><h2>Plugins</h2>${toggle("pihole","Pi-hole Sync","Adds Pi-hole Sync to Tools. Turning it off keeps your servers and backups.")}${toggle("unifi","UniFi Insights","Read device names, locations and DNS policies from local UniFi consoles. Manage consoles in Tools.")}</section>
   <section class="panel" id="updates">${updatePanel(db.updates)}</section>
   <section class="panel" id="dataPanel"><h2>Data</h2>
   <div class="row wrap">${btn("export-data","Export data","download","primary")}<a class="button" href="/api/backup" download>${icon("download")}Backup database</a></div>
@@ -424,6 +427,7 @@ function runs(){
 async function refresh(){
   db=await api("state");
   if(!db.settings.pihole&&dnsUI.info)resetDNS();
+  if(!db.settings.unifi&&insightsUI.info)resetInsights();
   if(snapshot && (snapshot.ts<Date.now()/1000-2592000 || snapshot.privacy!==privacyKey()))snapshot=null;
   $("#access").hidden=true;$("#app").hidden=false;
 }
@@ -432,21 +436,23 @@ async function render(keep=false){
   const token=++renderId;
   hidePreview();
   let [to,id]=location.hash.slice(1).split("/");
-  if(!["home","sites","devices","network","history","settings","activity","runs","logs","site","scan","dns","services"].includes(to)||
-    (to==="services"&&!db.settings.services)||(to==="dns"&&!db.settings.pihole)||(to==="home"&&!db.settings.homepage)){
+  if(!["home","sites","devices","network","history","settings","activity","runs","logs","site","scan","dns","unifi","services"].includes(to)||
+    (to==="services"&&!db.settings.services)||(to==="dns"&&!db.settings.pihole)||(to==="unifi"&&!db.settings.unifi)||(to==="home"&&!db.settings.homepage)){
     to=db.settings.homepage?"home":"sites";
   }
   if(page!==to){
     if(!["devices","network"].includes(to))snapshot=null;
-    if(page==="dns")$("#modal").close();
+    if(page==="dns"||page==="unifi")$("#modal").close();
     if(["sites","history","home"].includes(page))previous=page;
     page=to;
     if(!keep){query=net="";filter=page==="sites"?"online":""}
     window.scrollTo(0,0);
   }
   sidebar();
+  if(page==="home"&&db.deviceFavorites.length)await loadNetwork();
+  if(token!==renderId)return;
   const content=page==="logs"?logsView():page==="settings"?settingsView():page==="activity"?heading("Activity","Latest discoveries and status changes.")+timeline(db.events):
-    page==="runs"?runs():page==="site"?await details(find(id)):page==="scan"?targeted():page==="devices"?await devicesView():page==="network"?await networkView():page==="services"?await servicesView():page==="dns"?await dns():directoryView(page==="home");
+    page==="runs"?runs():page==="site"?await details(find(id)):page==="scan"?targeted():page==="devices"?await devicesView():page==="network"?await networkView():page==="services"?await servicesView():page==="dns"?await dns():page==="unifi"?await insightsView():directoryView(page==="home");
   if(token!==renderId)return;
   $("#page").innerHTML=content;
   if(page==="logs")await openLogs(id);
@@ -475,6 +481,7 @@ async function action(b){
   const op=b.dataset.do,id=b.dataset.id,s=find(id);
   if(op.startsWith("shot-"))return shotAction(op,id);
   if(op.startsWith("dns-"))return dnsAction(op,id);
+  if(op.startsWith("unifi-"))return insightsAction(op,id);
   if(op.startsWith("devices-"))return deviceAction(op,id);
   switch(op){
     case "logout": await api("logout",{});lock();break;
@@ -540,6 +547,7 @@ function problem(err){
 $("#modal").addEventListener("close",()=>{
   $("#passwordChange")?.reset();
   $("#dnsServerForm")?.remove();
+  $("#consoleForm")?.remove();
 });
 document.addEventListener("click",async e=>{
   if(e.target.id==="shade"||e.target.closest("#sidebar a"))setMenu(false,true);
@@ -574,6 +582,8 @@ document.addEventListener("submit",async e=>{
       await api("inventory/reset",{confirmation:data.confirmation});
       f.reset();$("#modal").close();visible=[];snapshot=null;hosts.clear();filter=net=query=previous="";serviceState="reachable";serviceType="all";
       await reload();notice("Inventory and history cleared. Settings and backups kept.");
+    }else if(f.id==="consoleForm"){
+      await saveConsole(f);
     }else if(f.id==="dnsEntry"){
       await stageEntry(f,data);
     }else if(f.id==="dnsServerForm"){
@@ -613,16 +623,18 @@ window.addEventListener("hashchange",()=>{setMenu(false);render().catch(problem)
 let polling=false,lastPoll=0;
 setInterval(async()=>{
   if(!db||asking||polling||document.hidden||$("#modal").open||dragged)return;
-  if(Date.now()-lastPoll<(db.active||db.pluginBusy?2600:15000))return;
+  if(Date.now()-lastPoll<(db.active||db.pluginBusy||db.unifiBusy?2600:15000))return;
   lastPoll=Date.now();polling=true;
   try{
     const old=db,past=snapshot;await refresh();
-    const inventoryChanged=old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||
+    const insightsChanged=old.settings.unifi!==db.settings.unifi||old.unifiRevision!==db.unifiRevision;
+    const inventoryChanged=insightsChanged||old.deviceFavorites.join()!==db.deviceFavorites.join()||old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||
       old.settings.pihole!==db.settings.pihole||old.settings.reverse_dns!==db.settings.reverse_dns||
       (old.pluginBusy&&!db.pluginBusy)||past!==snapshot;
     const resultsChanged=inventoryChanged&&["home","sites","devices","network","history","activity","runs","services"].includes(page);
-    const dnsChanged=page==="dns"&&(!db.settings.pihole||old.pluginBusy||db.pluginBusy||$("#dnsServers")?.ariaBusy==="true");
-    if(resultsChanged||dnsChanged){
+    const dnsChanged=page==="dns"&&(!db.settings.pihole||insightsChanged||old.active&&!db.active||old.runs[0]?.id!==db.runs[0]?.id||old.pluginBusy||db.pluginBusy||$("#dnsServers")?.ariaBusy==="true");
+    const refreshInsights=page==="unifi"&&(insightsChanged||db.unifiBusy||old.unifiBusy||insightsUI.info?.busy);
+    if(resultsChanged||dnsChanged||refreshInsights){
       if(menuOpen())deferredPage=true;
       else if(!document.activeElement.closest?.(".toolbar, .mapToolbar :focus-visible")&&$("#tip").hidden){
         await render(true);

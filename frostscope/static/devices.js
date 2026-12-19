@@ -3,14 +3,15 @@
 let snapshot=null, historyPage=[], historyBefore=[], historyDate="", networkNets=[];
 let deviceFilter={subnet:"all",status:"known",term:"",limit:100};
 
-const privacyKey=()=>[db.settings.pihole,db.settings.reverse_dns].join();
+const privacyKey=()=>[db.settings.pihole,db.settings.reverse_dns,db.settings.unifi].join();
 const pingOn=()=>snapshot?snapshot.ping:db.settings.ping;
 const servicesOn=()=>snapshot?snapshot.services:db.settings.services;
 const reverseLabel=h=>h.hostname?`<small class="dnsName" title="Last resolved ${esc(date(h.named_at))}">${esc(h.hostname)}${h.name_state==="resolved"?"":" · cached"}</small>`:"";
 const siteAt=w=>snapshot?w:find(w.id);
 const webAt=(s,text)=>snapshot?`<a class="external" href="${esc(s.landing||s.url)}" target="_blank" rel="noopener noreferrer">${esc(text)}${icon("open",14)}</a>`:endpoint(s,text);
-const knownHost=h=>h.status==="Responding" || h.last_seen || h.hostname || h.dns_aliases?.length || h.labels?.length;
-const dnsOnly=h=>h.status!=="Responding" && !!(h.hostname || h.dns_aliases?.length);
+const knownHost=h=>h.unifi || isPinned(h.ip) || h.status==="Responding" || h.last_seen || h.hostname || h.dns_aliases?.length || h.labels?.length;
+const hasDns=h=>!!(h.hostname || h.dns_aliases?.length || h.unifi?.dns.length);
+const dnsOnly=h=>h.status!=="Responding" && hasDns(h);
 const runPings=r=>!r.pings?"—":r.pings===r.ping_errors?"Unavailable":
   `${num(r.replies)} / ${num(r.pings-r.ping_errors)}${r.ping_errors?`<small>${num(r.ping_errors)} unavailable</small>`:""}`;
 
@@ -68,7 +69,30 @@ async function showHistory(){
     ${entries.length>100?btn("devices-older","Older","arrow"):""}</div>`);
 }
 
+const isPinned=ip=>db.deviceFavorites.includes(ip);
+function deviceStar(ip){
+  return snapshot?"":btn("devices-pin",(isPinned(ip)?"Remove favorite device ":"Favorite device ")+ip,
+    "star","only quiet "+(isPinned(ip)?"gold":""),ip);
+}
+function deviceCard(ip){
+  const h=hosts.get(ip);
+  const title=h?.labels?.[0]||h?.hostname||h?.dns_aliases?.[0]||h?.unifi?.dns[0]?.name||h?.unifi?.devices[0]?.name||ip;
+  return `<article class="card"><div class="section">
+    <div class="crop">${h?btn("network-host",title,null,"quiet ipLink",ip):esc(ip)}
+    <small>${title===ip?"":ip+" · "}${esc(h?.status||"Outside scope")}</small></div>
+    ${deviceStar(ip)}</div></article>`;
+}
 async function deviceAction(op,id){
+  if(op==="devices-pin"||op==="devices-site"){
+    const endpoint=op==="devices-site"?find(id):null;
+    const ip=endpoint?endpoint.ip:id;
+    const inDetails=!!$("#modal .hostDetail");
+    if(endpoint)await api("sites/"+id,{favorite:!endpoint.favorite});
+    else await api("network/favorite",{ip,favorite:!isPinned(ip)});
+    await reload();
+    if(inDetails&&$("#modal").open)networkDetails(ip);
+    return;
+  }
   if(op==="devices-history"){historyDate=dayKey(new Date());historyBefore=[];return showHistory()}
   if(op==="devices-older"){historyBefore.push(historyPage.at(-1).run);return showHistory()}
   if(op==="devices-newer"){historyBefore.pop();return showHistory()}
@@ -87,11 +111,11 @@ function selectedDevices(){
 }
 function filteredDevices(){
   const {term,status}=deviceFilter;
-  const test={known:knownHost,online:h=>h.status==="Responding",dns:dnsOnly,
+  const test={known:knownHost,unifi:h=>!!h.unifi,favorites:h=>isPinned(h.ip),online:h=>h.status==="Responding",dns:dnsOnly,
     historical:h=>h.last_seen && h.status!=="Responding",silent:h=>h.status==="No response",
     unknown:h=>h.status==="Unknown",excluded:h=>h.excluded,all:()=>true};
   return selectedDevices().filter(test[status]).filter(h=>!term || [
-    h.ip,h.hostname,...(h.labels||[]),...(h.categories||[]),...(h.dns_aliases||[]),
+    h.ip,h.hostname,insightText(h),...(h.labels||[]),...(h.categories||[]),...(h.dns_aliases||[]),
     ...h.web.flatMap(w=>[w.port,siteAt(w)?.title]),...h.services.flatMap(s=>[s.port,s.name])
   ].join(" ").toLowerCase().includes(term.toLowerCase().trim()));
 }
@@ -102,17 +126,18 @@ function deviceRows(){
   $("#deviceRows").innerHTML=!matched.length?empty("No matching addresses","Change your search or select All addresses."):
     `<div class="tablebox"><table class="deviceTable"><thead><tr>
       <th>IP address</th><th>Custom name</th><th>DNS names</th><th>Status</th><th>Ping</th><th>Websites</th>
-      ${servicesOn()?"<th>Services</th>":""}<th>Last seen</th></tr></thead><tbody>
+      ${servicesOn()?"<th>Services</th>":""}${db.settings.unifi?"<th>UniFi</th>":""}<th>Last seen</th></tr></thead><tbody>
       ${matched.slice(0,deviceFilter.limit).map(h=>{
         const web=h.web.map(siteAt).filter(Boolean);
         const local=(h.dns_aliases||[]).filter(n=>n!==h.hostname);
-        return `<tr><td>${btn("network-host",h.ip,null,"mono quiet ipLink",h.ip)}</td>
+        return `<tr><td><div class="row deviceIp">${deviceStar(h.ip)}${btn("network-host",h.ip,null,"mono quiet ipLink",h.ip)}</div></td>
           <td><b>${esc(h.labels?.join(" · ")||"—")}</b><small>${esc(h.categories?.join(" · "))}</small></td>
-          <td>${reverseLabel(h)}${local.length?`<small title="Saved Pi-hole records">${esc(local.join(" · "))}</small>`:""}${!local.length&&!h.hostname?"—":""}</td>
+          <td>${reverseLabel(h)}${local.length?`<small title="Saved Pi-hole records">${esc(local.join(" · "))}</small>`:""}${unifiNames(h)}${!hasDns(h)?"—":""}</td>
           <td><span class="pill ${h.status==="Responding"?"online":""}"><i></i>${esc(h.status)}</span></td>
           <td>${esc(pingLabel(h))}</td>
           <td>${web.map(s=>webAt(s,String(s.port))).join(" ")||"—"}</td>
           ${servicesOn()?`<td>${h.services.map(s=>`<small>${esc(s.name)} · ${s.port}</small>`).join("")||"—"}</td>`:""}
+          ${db.settings.unifi?`<td>${insightCell(h)}</td>`:""}
           <td title="${esc(date(h.last_seen))}">${snapshot?esc(date(h.last_seen)):esc(age(h.last_seen))}</td></tr>`;
       }).join("")}</tbody></table></div>
       ${matched.length>deviceFilter.limit?btn("devices-more","Show more addresses","plus"):""}`;
@@ -124,9 +149,10 @@ async function devicesView(){
   const available=inScope.filter(h=>!h.excluded);
   const count=f=>available.filter(f).length;
   const responding=count(h=>h.status==="Responding");
-  const counts=[["Responding",responding],["With DNS names",count(h=>h.hostname||h.dns_aliases?.length)],
+  const counts=[["Responding",responding],["With DNS names",count(hasDns)],
     ["Web hosts",count(h=>h.web.length)],...(servicesOn()?[["Service hosts",count(h=>h.services.length)]]:[])];
-  const choices={known:"All known devices",online:"Responding",dns:"DNS without response",historical:"Previously seen",
+  if(deviceFilter.status==="unifi"&&!db.settings.unifi)deviceFilter.status="known";
+  const choices={known:"All known devices",favorites:"Favorites",...(db.settings.unifi?{unifi:"UniFi records"}:{}),online:"Responding",dns:"DNS without response",historical:"Previously seen",
     silent:"No response",unknown:"Unknown",excluded:"Excluded",all:"All addresses"};
   return heading("Full network",`${num(available.length)} in scope · ${available.length?Math.round(100*responding/available.length):0}% responding`,networkActions())+snapshotBar()+
     `<section class="panel hostMetrics">${counts.map(([label,value])=>`<div><small>${label}</small><b>${num(value)}</b></div>`).join("")}</section>

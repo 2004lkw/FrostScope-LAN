@@ -28,10 +28,11 @@ function reportOptions() {
     choice = `<label>Rows<select name="scope">${current?opt("view",`Current view (${num(visible.length)})`,"view"):""}
       ${Object.entries(rows).map(([k,v])=>opt(k,`${v} (${num(websiteSelection(k).length)})`)).join("")}</select></label>`;
   } else if (report === "network") {
-    const net=current?(page==="devices"?deviceFilter.subnet:mapSubnet):"all";
+    const net=current?(page==="devices"?deviceFilter.subnet:page==="unifi"?"all":mapSubnet):"all";
+    const rows=current?(page==="unifi"?insightSelection():page==="devices"?filteredDevices():[]):[];
     choice = `${current&&snapshot?`<p>Saved view · ${esc(date(snapshot.ts))} · #${snapshot.run}</p>`:""}
-      <label>Rows<select name="subnet">${current&&page==="devices"&&filteredDevices().length?opt("view",`Current view (${num(filteredDevices().length)})`,"view"):""}
-      ${subnetOptions(current&&page==="devices"&&filteredDevices().length?"view":net,current?networkNets:db.subnets)}</select></label>`;
+      <label>Rows<select name="subnet">${rows.length?opt("view",`Current view (${num(rows.length)})`,"view"):""}
+      ${subnetOptions(rows.length?"view":net,current?networkNets:db.subnets)}</select></label>`;
   } else if (report === "services") {
     const select = (name,label,items,value) => `<label>${label}<select name="${name}">${Object.entries(items)
       .map(([k,v])=>opt(k,v,value)).join("")}</select></label>`;
@@ -74,7 +75,7 @@ async function downloadReport(form, data) {
   const columns = new FormData(form).getAll("column");
   const ids = report === "websites" && scope !== "all" ? websiteSelection(scope).map(s=>s.id) : undefined;
   const run = report==="network" && form.fromView===report?snapshot?.run:undefined;
-  const addresses=data.subnet==="view"?filteredDevices().map(h=>h.ip):undefined;
+  const addresses=data.subnet==="view"?(page==="unifi"?insightSelection():filteredDevices()).map(h=>h.ip):undefined;
   const blob = await api("export",{report,format,columns,ids,kind,availability,run,addresses,subnet:addresses?"all":data.subnet},true);
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);

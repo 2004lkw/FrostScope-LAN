@@ -420,3 +420,28 @@ dialog:has(#largePicture){width:min(96vw,1240px)}
 .shotOptions .pair{flex-wrap:wrap;gap:10px}
 .shotOptions .pair label{flex-basis:135px}
 .shotOptions .row a{font-size:13px}
+
+.deviceIp{gap:3px;white-space:nowrap}.deviceIp .ipLink{white-space:nowrap}.pinnedDevices{margin-bottom:12px}.pinnedDevices .ipLink{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}.pinnedDevices .section{margin:0}.pinnedDevices .card{justify-content:center}#dnsMatrix .ipLink{white-space:nowrap}
+
+.layer.unifi i{background:#f7a562}
+#mapContent .addressCell.unifiMark{position:relative}
+#mapContent .addressCell.unifiMark::after{content:"";position:absolute;right:6%;top:6%;width:28%;aspect-ratio:1;border-radius:50%;background:#f7a562;box-shadow:0 0 0 1px #16202d}
+.consoleCards{margin:8px 0 24px}
+.consoleCards .consoleCard{margin:0;overflow-wrap:anywhere}
+.consoleCard .row{margin-top:16px;gap:8px}
+.consoleCard h3{margin:0}
+.consoleCard .section{gap:8px;flex-wrap:wrap}
+.consoleCard small,#insightRows small,.hostDetail .event small{display:block;white-space:normal;overflow-wrap:anywhere}
+#consoleResult{overflow-wrap:anywhere;color:var(--ice);font-size:13px;margin:12px 0;user-select:all}
+#insightRows{margin-bottom:20px}
+#insightRows td{max-width:260px}
+#dnsMatrix .ipLink{color:var(--ice)}
+.hostDetail .event>.row{max-width:100%}
+.hostDetail .event a{white-space:normal;overflow-wrap:anywhere}
+
+#consoleAuto{width:16px;height:16px;flex:none;margin:0;accent-color:var(--ice)}
+.consoleCard .section h3{overflow-wrap:anywhere}
+.deviceTable td,.deviceTable th{padding-inline:10px}
+.deviceTable td:first-child,.deviceTable th:first-child{padding-left:12px}
+#dnsMatrix td:nth-child(6){white-space:normal;min-width:78px;max-width:165px;overflow-wrap:anywhere}
+#dnsMatrix .ipLink{padding-inline:0}

@@ -7,6 +7,7 @@ import json
 import re
 from collections import defaultdict
 
+from . import sightings
 from .store import rows
 
 
@@ -192,13 +193,20 @@ def populate(db, view):
         n["online"] = False
     present = defaultdict(list)
     by_name = defaultdict(set)
+    targets = defaultdict(set)
+    unresolved = set()
     for node, snap, dns in latest(db, nodes):
         node["last"] = {"id": snap["id"], "ts": snap["ts"]}
         stat = view.get("results", {}).get(node["address"], {})
         if stat.get("backup") == snap["id"] and not stat.get("error"):
             node["online"] = True
             online.add(node["slot"])
+        table = parse(dns)
         for t in triples(dns):
+            ips = sightings.resolve(table, t)
+            if not ips and t[1] == "CNAME":
+                unresolved.add(t)
+            targets[t].update(ips)
             present[t].append(node["slot"])
             by_name[t[0]].add(t)
     blocked = {tuple(r) for r in db.execute("SELECT name,kind,value FROM dns_holds")}
@@ -227,6 +235,7 @@ def populate(db, view):
                 clashes=[dict(**entry(alt), slots=present[alt]) for alt in different],
             )
         )
+    sightings.annotate(db, entries, targets, unresolved)
     view["records"] = entries
     for field, where in (
         ("history", "ORDER BY id DESC LIMIT 100"),

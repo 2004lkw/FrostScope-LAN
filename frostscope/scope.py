@@ -23,6 +23,7 @@ DEFAULTS = {
     "screenshot_mode": "hover",
     "screenshot_hours": 24,
     "pihole": False,
+    "unifi": False,
     "services": False,
     "ping": True,
     "reverse_dns": True,

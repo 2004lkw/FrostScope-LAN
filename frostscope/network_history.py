@@ -3,8 +3,8 @@
 import json
 import zlib
 
-from . import dns_records, reachability
-from .store import now, rows, settings
+from . import dns_records, reachability, unifi
+from .store import get, now, rows, settings
 
 RETENTION = 30 * 86400
 
@@ -20,6 +20,8 @@ def current(db, plugin):
         for h in hosts:
             if not h["excluded"] and h["ip"] in cached:
                 h["dns_aliases"] = cached[h["ip"]]
+    if settings(db)["unifi"]:
+        unifi.enrich(db, hosts)
     return hosts
 
 
@@ -75,7 +77,16 @@ def read(db, run):
         raise ValueError("This scan has no network snapshot in the last 30 days.")
     data = json.loads(zlib.decompress(row["data"]))
     cfg = settings(db)
+    names = get(db, "unifi_names", {})
     for host in data["hosts"]:
+        if not cfg["unifi"]:
+            host.pop("unifi", None)
+        elif host.get("unifi"):
+            item = host["unifi"]
+            if any(r["id"] not in names for r in item["devices"] + item["dns"]):
+                host.pop("unifi")
+            elif not cfg["pihole"]:
+                item["warnings"] = []
         if not cfg["pihole"]:
             host.pop("dns_aliases", None)
         if not cfg["reverse_dns"]:

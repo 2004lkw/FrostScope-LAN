@@ -46,6 +46,11 @@ def matrix_file(view):
             "Value",
             "Status",
             "Held from sync",
+            "Matched IPv4",
+            "Last seen UTC",
+            "Seen by",
+            "In scope",
+            "Check mapping",
             *[n["node"] + " (" + n["address"] + ")" for n in nodes],
         ]
     ]
@@ -58,7 +63,21 @@ def matrix_file(view):
             if not n["online"]:
                 state = "Last known " + state.lower() if n.get("last") else "Unknown"
             slots.append(state)
-        lines.append([r["name"], r["kind"], r["value"], r["status"], r["held"], *slots])
+        lines.append(
+            [
+                r["name"],
+                r["kind"],
+                r["value"],
+                r["status"],
+                r["held"],
+                ", ".join(r["addresses"]),
+                stamp(r["last_seen"]),
+                ", ".join(r["seen_by"]),
+                r["tracked"],
+                r["uncertain"],
+                *slots,
+            ]
+        )
     return csv_file("frostscope-dns-records.csv", lines)
 
 
@@ -212,7 +231,43 @@ def service_file(items, fmt, columns=None):
     return table("services", data, fmt, columns)
 
 
-def network_file(hosts, fmt, columns=None, subnet=None, snapshot=None):
+UNIFI_COLUMNS = [
+    "UniFi locations",
+    "UniFi names",
+    "UniFi MAC",
+    "UniFi DNS",
+    "UniFi last seen UTC",
+    "UniFi notes",
+]
+
+
+def report_fields(unifi=False):
+    return (
+        {**REPORT_FIELDS, "network": REPORT_FIELDS["network"] + UNIFI_COLUMNS}
+        if unifi
+        else REPORT_FIELDS
+    )
+
+
+def extra_fields(host):
+    item = host.get("unifi", {})
+    devices = item.get("devices", [])
+    dns = item.get("dns", [])
+
+    def labels(items, key):
+        return ", ".join(sorted({r[key] for r in items if r[key]}))
+
+    return [
+        labels(devices + dns, "location"),
+        labels(devices, "name"),
+        labels(devices, "mac"),
+        labels(dns, "name"),
+        stamp(max((r["last"] or 0 for r in devices), default=0)),
+        ", ".join(item.get("warnings", [])),
+    ]
+
+
+def network_file(hosts, fmt, columns=None, subnet=None, snapshot=None, unifi=False):
     if subnet and subnet != "all":
         hosts = [h for h in hosts if h["ip"].rsplit(".", 1)[0] == subnet]
         if not hosts:
@@ -237,10 +292,11 @@ def network_file(hosts, fmt, columns=None, subnet=None, snapshot=None):
             stamp(h.get("last_seen")),
             snapshot["run"] if snapshot else "",
             stamp(snapshot["ts"]) if snapshot else "",
+            *(extra_fields(h) if unifi else []),
         ]
         for h in hosts
     ]
-    return table("network", data, fmt, columns)
+    return table("network", data, fmt, columns, unifi=unifi)
 
 
 def history_file(db, report, fmt, columns=None):
@@ -280,8 +336,8 @@ def history_file(db, report, fmt, columns=None):
     return table(report, data, fmt, columns)
 
 
-def table(report, data, fmt, columns=None, links=()):
-    fields = REPORT_FIELDS[report]
+def table(report, data, fmt, columns=None, links=(), unifi=False):
+    fields = report_fields(unifi)[report]
     name = "frostscope" if report == "websites" else "frostscope-" + report
     if columns is not None:
         if (
