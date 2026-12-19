@@ -5,6 +5,7 @@ const num=v=>Number(v).toLocaleString();
 const date=v=>v?new Date(v*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Never";
 const age=v=>{let d=Math.max(0,Date.now()/1000-v);return !v?"Never":d<60?"Just now":d<3600?Math.floor(d/60)+" min ago":d<86400?Math.floor(d/3600)+" hr ago":Math.floor(d/86400)+" days ago"};
 const paths={
+ copy:"M9 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2ZM16 5V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2",
  unifi:"M3 8q9-8 18 0M6 12q6-6 12 0M9 16q3-3 6 0M11 20h2",
  eye:"M2 12q10-16 20 0Q12 28 2 12ZM8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0",
  devices:"M3 4h18v12H3zM8 20h8M12 16v4M6 8h2m3 0h7M6 12h2m3 0h7",
@@ -481,6 +482,7 @@ async function action(b){
   const op=b.dataset.do,id=b.dataset.id,s=find(id);
   if(op.startsWith("shot-"))return shotAction(op,id);
   if(op.startsWith("dns-"))return dnsAction(op,id);
+  if(op==="copy-mac")return copyMac(b);
   if(op.startsWith("unifi-"))return insightsAction(op,id);
   if(op.startsWith("devices-"))return deviceAction(op,id);
   switch(op){

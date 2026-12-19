@@ -124,22 +124,25 @@ function deviceRows(){
   const matched=filteredDevices();
   $("#deviceCount").textContent=`${num(matched.length)} ${matched.length===1?"address":"addresses"}`;
   $("#deviceRows").innerHTML=!matched.length?empty("No matching addresses","Change your search or select All addresses."):
-    `<div class="tablebox"><table class="deviceTable"><thead><tr>
-      <th>IP address</th><th>Custom name</th><th>DNS names</th><th>Status</th><th>Ping</th><th>Websites</th>
-      ${servicesOn()?"<th>Services</th>":""}${db.settings.unifi?"<th>UniFi</th>":""}<th>Last seen</th></tr></thead><tbody>
+    `<div class="tablebox"><table class="deviceTable${db.settings.unifi?" clientTable":""}"><thead><tr>
+      <th>IP address</th><th>Custom name</th><th>DNS names</th>
+      ${db.settings.unifi?clientHeaders("UniFi device"):""}
+      <th>Status</th><th>Ping</th><th>Websites</th>${servicesOn()?"<th>Services</th>":""}<th>Last seen</th></tr></thead>
       ${matched.slice(0,deviceFilter.limit).map(h=>{
         const web=h.web.map(siteAt).filter(Boolean);
         const local=(h.dns_aliases||[]).filter(n=>n!==h.hostname);
-        return `<tr><td><div class="row deviceIp">${deviceStar(h.ip)}${btn("network-host",h.ip,null,"mono quiet ipLink",h.ip)}</div></td>
-          <td><b>${esc(h.labels?.join(" · ")||"—")}</b><small>${esc(h.categories?.join(" · "))}</small></td>
-          <td>${reverseLabel(h)}${local.length?`<small title="Saved Pi-hole records">${esc(local.join(" · "))}</small>`:""}${unifiNames(h)}${!hasDns(h)?"—":""}</td>
-          <td><span class="pill ${h.status==="Responding"?"online":""}"><i></i>${esc(h.status)}</span></td>
-          <td>${esc(pingLabel(h))}</td>
-          <td>${web.map(s=>webAt(s,String(s.port))).join(" ")||"—"}</td>
-          ${servicesOn()?`<td>${h.services.map(s=>`<small>${esc(s.name)} · ${s.port}</small>`).join("")||"—"}</td>`:""}
-          ${db.settings.unifi?`<td>${insightCell(h)}</td>`:""}
-          <td title="${esc(date(h.last_seen))}">${snapshot?esc(date(h.last_seen)):esc(age(h.last_seen))}</td></tr>`;
-      }).join("")}</tbody></table></div>
+        return addressRows(h,[
+          `<div class="row deviceIp">${deviceStar(h.ip)}${btn("network-host",h.ip,null,"mono quiet ipLink",h.ip)}</div>`,
+          `<b>${esc(h.labels?.join(" · ")||"—")}</b><small>${esc(h.categories?.join(" · "))}</small>`,
+          `${reverseLabel(h)}${local.length?`<small title="Saved Pi-hole records">${esc(local.join(" · "))}</small>`:""}${unifiNames(h)}${!hasDns(h)?"—":""}`
+        ],[
+          `<span class="pill ${h.status==="Responding"?"online":""}"><i></i>${esc(h.status)}</span>`,
+          esc(pingLabel(h)),
+          `<div class="deviceSites">${web.map(s=>webAt(s,String(s.port))).join(" ")||"—"}</div>`,
+          ...(servicesOn()?[h.services.map(s=>`<small>${esc(s.name)} · ${s.port}</small>`).join("")||"—"]:[]),
+          `<span title="${esc(date(h.last_seen))}">${snapshot?esc(date(h.last_seen)):esc(age(h.last_seen))}</span>`
+        ]);
+      }).join("")}</table></div>
       ${matched.length>deviceFilter.limit?btn("devices-more","Show more addresses","plus"):""}`;
 }
 

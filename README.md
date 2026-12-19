@@ -23,7 +23,7 @@ HTTP traffic includes your dashboard passphrase, session and directory data with
 
 ### Registry and Compose alternative
 
-Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.7.1`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.7.1 .` followed by `docker compose -f portainer-offline.yaml up -d`.
+Use [compose.yaml](compose.yaml) instead of the offline YAML if Portainer has access to the GHCR image. The release uses the versioned image `ghcr.io/2004lkw/frostscope-lan:0.7.2`. For command-line installation, sign in to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), set the Docker host LAN address above, and run `docker compose up -d`. To build entirely from a local checkout use `docker build -t ghcr.io/2004lkw/frostscope-lan:0.7.2 .` followed by `docker compose -f portainer-offline.yaml up -d`.
 
 ### Dashboard sign-in and changing an existing port
 
@@ -137,7 +137,7 @@ FrostScope uses GET requests to the local Network integration API on each consol
 
 ### Client MAC addresses and Wi-Fi
 
-Open **Full network** or **UniFi Insights** to see each reported MAC address. For wireless clients, the five bars and numeric score show the latest signal measurement. The band is 2.4, 5 or 6 GHz when reported. Click an address for dBm and the observation time. **Wi-Fi clients** and **Wi-Fi · 1–2 bars** in UniFi Insights filter the list. You can search by band, select these fields for CSV or HTML export, and inspect earlier readings in saved network views.
+**Full network** and **UniFi Insights** show separate **MAC address**, **Signal** and **Band** columns. Select the copy icon beside a MAC to copy just that address. If your browser blocks clipboard writes, use its Copy command on the selected text. When several clients share an IP, each has its own row. The signal score runs from 1 to 5 bars. The band is 2.4, 5 or 6 GHz when reported. Click an address for dBm and the observation time. **Wi-Fi clients** and **Wi-Fi · 1–2 bars** in UniFi Insights filter the list. You can search by band, select these fields for CSV or HTML export, and inspect earlier readings in saved network views.
 
 FrostScope uses the following display scale based on [Ubiquiti’s signal strength guidance](https://help.ui.com/hc/en-us/articles/32064585817495-WiFi-Troubleshooting-Guide). Signal is measured at refresh time and can change between refreshes.
 
@@ -210,7 +210,7 @@ For a one-time administrator reset on redeployment, the optional container envir
 
 ### First upgrade from 0.1.0
 
-Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.7.1`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
+Take a database backup and wait for active scans and DNS sync to finish. Import the correct archive under **Images → Import**. Edit the **existing** stack, change only the image to `ghcr.io/2004lkw/frostscope-lan:0.7.2`, leave **Re-pull image** off and choose **Update the stack**. Preserve your port, environment variables, stack name and named volume. Sign back in and confirm your saved settings. Services and automatic updates start off.
 
 ### In-app updates
 

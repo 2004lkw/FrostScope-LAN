@@ -1,7 +1,7 @@
-# FrostScope v0.7.1
+# FrostScope v0.7.2
 
-**UniFi Insights** now shows MAC addresses in Full network and displays a five-bar Wi-Fi signal score and the connected band where available. Select an IP for the dBm measurement. Filter for **Wi-Fi clients** or **Wi-Fi · 1–2 bars** to find weak connections. Network history and CSV/HTML exports include wireless readings.
+**Full network** and **UniFi Insights** now have separate **MAC address**, **Signal**, and **Band** columns. Copy a single address with its copy button. If clipboard access is restricted, use the browser's Copy command on the selected address.
 
-The add-on uses your saved local console key. Controllers that restrict optional client statistics continue to provide their usual inventory. Wired devices and stale connections have no live Wi-Fi meter. The standalone dashboard stays unchanged when UniFi Insights is off.
+When multiple clients share an IP, their addresses and radio readings line up on separate rows. The same fields are labeled on phones. Turning UniFi Insights off hides the columns in Full network.
 
-Use **Settings → Updates → Check for updates → Update now** when idle, then **Tools → UniFi Insights → Refresh all**. Existing installations need no Portainer changes for this feature. [How the signal scale works](https://github.com/2004lkw/FrostScope-LAN#client-mac-addresses-and-wi-fi)
+Use **Settings → Updates → Check for updates → Update now**. No Portainer edits, new keys or extra scans are needed for this layout change.

@@ -14,8 +14,8 @@ function insightText(h){
 function unifiNames(h){
   return h.unifi?.dns.map(r=>`<small title="${esc(r.location+" · "+r.site)}">${esc(r.name)} · UniFi${r.fresh?"":" (cached)"}</small>`).join("")||"";
 }
-function wifiSignal(d,detail=false){
-  if(!d.live||d.kind!=="Wireless")return "";
+function wifiReading(d){
+  if(!d?.live||d.kind!=="Wireless")return null;
   const {dbm,bars,band}=d.wifi||{};
   const measured=Number.isInteger(dbm)&&Number.isInteger(bars)&&bars>=1&&bars<=5;
   const strength=measured?`${bars} of 5 bars · ${dbm} dBm`:"Signal unavailable";
@@ -23,31 +23,79 @@ function wifiSignal(d,detail=false){
   const meter=measured?`<span class="wifiLevel level${bars}" role="img" aria-label="${esc(strength)}">
     <span class="wifiBars" aria-hidden="true">${[1,2,3,4,5].map(i=>`<i class="${i<=bars?"lit":""}"></i>`).join("")}</span>
     <b aria-hidden="true">${bars}/5</b></span>`:"";
+  return {band,dbm,measured,meter,title};
+}
+function wifiSignal(d){
+  const reading=wifiReading(d);
+  if(!reading)return "";
+  const {band,dbm,measured,meter,title}=reading;
   if(!measured&&!band)return '<small>Wi-Fi details unavailable</small>';
   return `<div class="wifiSignal" title="${title}">
     ${meter||"<span>Signal unavailable</span>"}
     <span>${esc(band||"Band unavailable")}</span>
-    ${detail&&measured?`<span>${dbm} dBm</span>`:""}</div>`;
+    ${measured?`<span>${dbm} dBm</span>`:""}</div>`;
 }
-function clientLink(d,model){
-  const identity=[d.mac,model&&d.model].filter(Boolean).join(" · ");
-  return `<div class="clientLink">${identity?`<small class="mono">${esc(identity)}</small>`:model?"—":""}${wifiSignal(d)}</div>`;
+function macEntry(mac){
+  if(!mac)return "—";
+  return `<div class="macEntry"><span class="mono macValue">${esc(mac)}</span>
+    ${btn("copy-mac","Copy MAC address "+mac,"copy","only quiet")}</div>`;
 }
+async function copyMac(button){
+  const value=button.parentElement.querySelector(".macValue");
+  const mac=value.textContent;
+  try{
+    if(navigator.clipboard?.writeText){
+      await navigator.clipboard.writeText(mac);
+      return notice("Copied "+mac);
+    }
+  }catch{/* Some browsers restrict clipboard access to secure contexts. */}
+  // LAN dashboards served over HTTP can still copy a user-selected value.
+  const selection=window.getSelection();
+  if(!selection)return notice("Select the MAC address and use Copy.",true);
+  const range=document.createRange();
+  range.selectNodeContents(value);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  try{
+    if(document.execCommand("copy")){
+      selection.removeAllRanges();
+      return notice("Copied "+mac);
+    }
+  }catch{/* Keep the exact address selected for manual copy. */}
+  notice("MAC address selected. Use your device’s Copy command.");
+}
+
 function visibleClients(h){
-  const devices=h.unifi.devices;
+  const devices=h.unifi?.devices||[];
   const active=devices.filter(d=>d.live);
   return active.length?active:devices.slice(0,1);
 }
-function insightCell(h,showLink=true){
-  if(!h.unifi)return "—";
-  const shown=visibleClients(h);
-  const dns=h.unifi.dns[0];
-  const summary=shown.map(d=>`<div class="clientMeta"><b>${esc(d.name||d.location)}</b>
-    <small>${esc([d.name?d.location:"",d.site,d.kind].filter(Boolean).join(" · "))}</small>
-    <small class="${d.live?"online":""}">${d.live?"Connected":d.last?"Seen "+esc(age(d.last)):"Offline"}</small>
-    ${showLink?clientLink(d,false):""}</div>`).join("");
-  return (summary||`<b>${esc(dns.location)}</b><small>${esc(dns.site)} · DNS only</small>`)+
-    (h.unifi.warnings.length?'<small class="missing">Check mapping</small>':"");
+function clientHeaders(label){
+  return `<th scope="col">${esc(label)}</th><th scope="col">MAC address</th>
+    <th scope="col">Signal</th><th scope="col">Band</th>`;
+}
+function clientCells(h,d,first){
+  const dns=h.unifi?.dns[0];
+  const info=d?`<b>${esc(d.name||d.location)}</b>
+    <small>${esc([d.name?d.location:"",d.site,d.kind,d.model].filter(Boolean).join(" · "))}</small>
+    <small class="${d.live?"online":""}">${d.live?"Connected":d.last?"Seen "+esc(age(d.last)):"Offline"}</small>`:
+    dns?`<b>${esc(dns.location)}</b><small>${esc(dns.site)} · DNS only</small>`:"—";
+  const radio=wifiReading(d);
+  const missing=radio?'<small>Unavailable</small>':"—";
+  return `<td class="clientName">${info}${first&&h.unifi?.warnings?.length?'<small class="missing">Check mapping</small>':""}</td>
+    <td class="clientMac" data-label="MAC address">${macEntry(d?.mac)}</td>
+    <td class="clientSignal" data-label="Signal" title="${radio?.title||""}">${radio?.meter||missing}</td>
+    <td class="clientBand" data-label="Band">${radio?.band?esc(radio.band):missing}</td>`;
+}
+// Each IP owns a row group. Shared cells span it, so two clients on one IP
+// always keep their MAC, signal and band on the same line.
+function addressRows(h,leading,trailing){
+  const clients=db.settings.unifi?visibleClients(h):[];
+  const shared=clients.length>1?` rowspan="${clients.length}"`:"";
+  const cells=values=>values.map(value=>`<td${shared}>${value}</td>`).join("");
+  const first=db.settings.unifi?clientCells(h,clients[0],true):"";
+  return `<tbody class="${clients.length?"hasClient":""}"><tr>${cells(leading)}${first}${cells(trailing)}</tr>
+    ${clients.slice(1).map(d=>`<tr>${clientCells(h,d,false)}</tr>`).join("")}</tbody>`;
 }
 function insightDetails(h){
   const u=h.unifi;
@@ -56,7 +104,7 @@ function insightDetails(h){
     ${u.devices.map(d=>`<div class="event"><div><b>${esc(d.name||d.kind)}</b>
       <small>${esc([d.location,d.site,d.kind].join(" · "))}</small>
       <small>${esc([d.mac,d.model,d.firmware].filter(Boolean).join(" · "))}</small>
-      ${wifiSignal(d,true)}
+      ${wifiSignal(d)}
       ${d.connected?`<small>Session started ${esc(d.connected)}</small>`:""}</div>
       <div>${d.live?"Connected":"Last known"}<small>${esc(date(d.last))}</small></div></div>`).join("")}
     ${u.dns.map(d=>`<div class="event"><b>${esc(d.name)}</b><small>${esc(d.location)} · DNS${d.fresh?"":" · cached"}</small></div>`).join("")}`;
@@ -122,11 +170,11 @@ function insightSelection(){
 function insightRows(){
   const ui=insightsUI,items=insightSelection();
   if(!items.length)return empty("No matching addresses","Refresh a console or change the filters.");
-  return `<div class="tablebox"><table><thead><tr><th>Address · ${num(items.length)}</th><th>Device & location</th>
-    <th>MAC / Model · Wi-Fi</th><th>UniFi DNS</th><th>FrostScope</th></tr></thead><tbody>
-    ${items.slice(0,ui.limit).map(h=>`<tr><td><div class="row deviceIp">${deviceStar(h.ip)}${btn("network-host",h.ip,null,"mono quiet ipLink",h.ip)}</div></td>
-      <td>${insightCell(h,false)}</td><td>${visibleClients(h).map(d=>clientLink(d,true)).join("")||"—"}</td>
-      <td>${unifiNames(h)||"—"}</td><td>${esc(h.status)}</td></tr>`).join("")}</tbody></table></div>
+  return `<div class="tablebox"><table class="clientTable"><thead><tr><th>Address · ${num(items.length)}</th>
+    ${clientHeaders("Device & location")}<th>UniFi DNS</th><th>FrostScope</th></tr></thead>
+    ${items.slice(0,ui.limit).map(h=>addressRows(h,
+      [`<div class="row deviceIp">${deviceStar(h.ip)}${btn("network-host",h.ip,null,"mono quiet ipLink",h.ip)}</div>`],
+      [unifiNames(h)||"—",esc(h.status)])).join("")}</table></div>
     ${items.length>ui.limit?btn("unifi-more","Show more","plus"):""}`;
 }
 function consoleDialog(c){

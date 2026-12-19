@@ -351,8 +351,8 @@ button.logScan:hover{text-decoration:underline}
 .hostMetrics div:first-child{border:0}
 .hostMetrics b{display:block;font-size:26px;font-weight:600;letter-spacing:-.6px;margin-top:6px;font-variant-numeric:tabular-nums}
 .hostMetrics div:first-child b{color:var(--mint)}
-.deviceTable td:nth-child(2),.deviceTable td:nth-child(3),.deviceTable td:nth-child(6){max-width:265px;white-space:normal;overflow-wrap:anywhere}
-.deviceTable td:nth-child(3){min-width:148px}
+.deviceTable tr:first-child td:nth-child(2),.deviceTable tr:first-child td:nth-child(3),.deviceSites{max-width:265px;white-space:normal;overflow-wrap:anywhere}
+.deviceTable tr:first-child td:nth-child(3){min-width:140px}
 .deviceTable .external{font-size:13px;margin:2px 4px 2px 0}
 .deviceTable td small,.dnsName{display:block;font-size:12px;color:var(--muted);white-space:normal;line-height:1.5;overflow-wrap:anywhere}
 .deviceTable td .dnsName,.hostDetail .dnsName{color:var(--text);font-size:13px}
@@ -446,8 +446,43 @@ dialog:has(#largePicture){width:min(96vw,1240px)}
 #dnsMatrix td:nth-child(6){white-space:normal;min-width:78px;max-width:165px;overflow-wrap:anywhere}
 #dnsMatrix .ipLink{padding-inline:0}
 
-.clientMeta+.clientMeta,.clientLink+.clientLink{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
-.clientLink .mono{font-variant-numeric:tabular-nums;font-size:12px}
+.clientTable .clientName{white-space:normal;overflow-wrap:anywhere;min-width:124px;max-width:195px}
+.clientTable .clientName small.online{color:var(--mint)}
+.macEntry{display:inline-flex;align-items:center;gap:4px}
+.macValue{user-select:all;-webkit-user-select:all;white-space:nowrap;color:var(--text);font-size:12px}
+.macEntry button{padding:5px;color:var(--ice)}
+.macEntry svg{width:16px;height:16px}
+.clientSignal,.clientBand{font-variant-numeric:tabular-nums}
+.clientSignal .wifiLevel{width:max-content}
+@media(min-width:566px){
+  .clientTable tr:first-child>td:first-child,.clientTable th:first-child{position:sticky;left:0;z-index:1;box-shadow:1px 0 var(--line)}
+  .clientTable tr:first-child>td:first-child{background:var(--panel)}
+  .clientTable tbody:hover td,.clientTable tbody:hover tr:first-child>td:first-child{background:#12283f}
+  .clientTable .clientSignal,.clientTable .clientBand{min-width:76px}
+  .clientTable.deviceTable tr:first-child td:nth-child(2),.clientTable.deviceTable tr:first-child td:nth-child(3){max-width:166px}
+}
+@media(max-width:565px){
+  .tablebox .clientTable tbody{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:14px;border-bottom:1px solid var(--line)}
+  .tablebox .clientTable tr{display:contents}
+  .tablebox .clientTable td{padding:0;min-width:0}
+  #insightRows .clientTable td{max-width:100%}
+  .tablebox .clientTable .clientName{width:100%;max-width:none;padding-top:7px;border-top:1px solid var(--line)}
+  .tablebox .clientTable tbody.hasClient::after{content:"";order:1;flex-basis:100%;border-top:1px solid var(--line)}
+  .tablebox .clientTable .clientBand~td{order:2}
+  .tablebox .clientTable .clientBand{margin-left:0}
+  .tablebox .clientTable .macEntry button{padding:8px}
+  .tablebox .clientTable .clientMac{flex:1 0 auto}
+  .tablebox .clientTable .clientSignal,.tablebox .clientTable .clientBand{min-width:58px}
+  .tablebox .clientTable td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:11px;font-weight:550}
+  .tablebox .clientTable td[data-label]{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;align-self:stretch;gap:2px;min-height:46px}
+  .tablebox .clientTable td[data-label] .wifiLevel,.tablebox .clientTable td[data-label].clientBand{line-height:28px}
+  .tablebox .clientTable td[data-label]::before{line-height:16px}
+  .tablebox .clientTable tbody:not(.hasClient) td[data-label]{display:none}
+}
+@media(max-width:365px){
+  .tablebox .clientTable .clientMac{width:100%}
+  .tablebox .clientTable .clientSignal,.tablebox .clientTable .clientBand{flex:1 1 40%}
+}
 .wifiSignal,.wifiLevel,.wifiBars{display:flex;align-items:center}
 .wifiSignal{gap:8px;flex-wrap:wrap;font-size:12px;line-height:1.45;color:var(--text);margin-top:4px;font-variant-numeric:tabular-nums}
 .wifiSignal>span{white-space:nowrap}
