@@ -87,7 +87,7 @@ function deviceStar(ip){
 function deviceCard(ip){
   const h=hosts.get(ip);
   const title=h?.labels?.[0]||h?.hostname||h?.dns_aliases?.[0]||h?.unifi?.dns[0]?.name||h?.unifi?.devices[0]?.name||ip;
-  return `<article class="card"><div class="section">
+  return `<article class="card" data-anchor="device-${ip}"><div class="section">
     <div class="crop">${h?btn("network-host",title,null,"quiet ipLink",ip):esc(ip)}
     <small>${title===ip?"":ip+" · "}${esc(h?.status||"Outside scope")}</small></div>
     ${deviceStar(ip)}</div></article>`;

@@ -119,7 +119,7 @@ function matrix(){
       ${rows.slice(0,ui.limit).every(([r])=>ui.picked.has(dnsKey(r)))?"checked":""}></th>
       <th>Hostname</th><th>Type</th><th>Value</th><th>Last seen</th><th>Seen by</th><th>Status</th>${info.nodes.map(n=>
         `<th title="${esc(n.address)}">${esc(n.node)}<small class="${n.online?"online":"missing"}">${n.online?"Online":info.time?"Offline":"Not checked"}</small></th>`).join("")}<th></th></tr></thead>
-    <tbody>${rows.slice(0,ui.limit).map(([r,i])=>`<tr>
+    <tbody>${rows.slice(0,ui.limit).map(([r,i])=>`<tr data-anchor="${esc(dnsKey(r))}">
       <td><input type="checkbox" data-pick="${i}" aria-label="Select ${esc(dnsText(r))}" ${ui.picked.has(dnsKey(r))?"checked":""}></td>
       <td><b>${esc(r.name)}</b>${r.held?"<small>Held from sync</small>":""}</td>
       <td>${esc(r.kind)}</td><td class="mono">${esc(r.value)}</td>

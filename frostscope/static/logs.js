@@ -41,7 +41,7 @@ function logEntry(row) {
   const scan = row.run && db.runs.some(r=>r.id===row.run)
     ? btn("run",`Scan #${row.run}`,null,"quiet logScan",row.run)
     : row.run ? `<span class="logScan">Scan #${num(row.run)}</span>` : "";
-  return `<div class="logEntry">
+  return `<div class="logEntry" data-anchor="log-${row.id}">
     <time datetime="${timestamp.toISOString()}">${esc(time)}<small>${esc(day)}</small></time>
     <span class="logLevel ${esc(row.level)}"><i></i>${esc(logLevels[row.level])}</span>
     <span class="logSource ${esc(row.source)}">${esc(logSources[row.source])}</span>
@@ -56,7 +56,7 @@ async function openLogs(initial) {
   const buttons = Array.from(viewer.querySelectorAll("[data-source]"));
   let source = Object.hasOwn(logSources,initial) ? initial : "combined";
   let cursor = [null], last, request = 0, timer, prior;
-  async function load() {
+  async function load(background=false) {
     if(!viewer.isConnected || !db)return;
     const id = ++request;
     const filter = new URLSearchParams({source,level:level.value,q:query.value.trim()});
@@ -66,7 +66,9 @@ async function openLogs(initial) {
     try {
       const {items,more,limit} = await api("logs?"+filter);
       if(id!==request || !viewer.isConnected || !db)return;
+      if(background&&(!live.checked||livePaused()))return;
       const key = `${filter}:${items[0]?.id}:${items.at(-1)?.id}:${items.length}`;
+      const restore=background&&key!==prior&&rememberPosition();
       if(key!==prior){
         output.innerHTML = items.length ? items.map(logEntry).join("") :
           empty("No log entries",query.value||level.value!=="all"?"Try another search or level.":"New events will appear here.");
@@ -77,6 +79,7 @@ async function openLogs(initial) {
       newer.hidden=cursor.length===1;
       const position = cursor.length>1?`Page ${cursor.length} · `:"";
       summary.textContent = `${position}${items.length} ${items.length===1?"entry":"entries"} · Newest first · Up to ${num(limit)} retained`;
+      if(restore)restore();
     } catch(err) {
       if(id===request && viewer.isConnected)summary.textContent=err.message;
     }
@@ -99,6 +102,6 @@ async function openLogs(initial) {
     if(cursor.length>1)cursor.pop();
     load();viewer.scrollIntoView({block:"start"});
   };
-  refreshLogs=async()=>{if(live.checked && !document.getSelection()?.toString())await load()};
+  refreshLogs=async()=>{if(live.checked && !document.getSelection()?.toString() && !livePaused())await load(true)};
   await reset();
 }

@@ -97,7 +97,7 @@ function addressRows(h,leading,trailing,fields=[]){
     return `<td${shared}${field?` data-field="${esc(field)}"`:""}>${value}</td>`;
   }).join("");
   const first=db.settings.unifi?clientCells(h,clients[0],true):"";
-  return `<tbody class="${clients.length?"hasClient":""}"><tr>${cells(leading,0)}${first}${cells(trailing,leading.length)}</tr>
+  return `<tbody data-anchor="${esc(h.ip)}" class="${clients.length?"hasClient":""}"><tr>${cells(leading,0)}${first}${cells(trailing,leading.length)}</tr>
     ${clients.slice(1).map(d=>`<tr>${clientCells(h,d,false)}</tr>`).join("")}</tbody>`;
 }
 function insightDetails(h){

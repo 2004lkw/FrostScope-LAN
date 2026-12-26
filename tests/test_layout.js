@@ -10,22 +10,24 @@ function dashboard(storage = new Map(), compact = false) {
   const control = () => ({setAttribute(k,v){ this[k]=v; }, focus(){}});
   const toggle = control(), drawer = control(), focus = control(), main = {};
   const elements = {
-    "main":main, "#modal":{addEventListener(){}},
+    "main":main, "#modal":{addEventListener(){}}, "#tip":{hidden:true},
     '#bar [data-do="sidebar"]':toggle, '#bar [data-do="menu"]':drawer,
     '#page [data-do="devices-focus"]':focus
   };
   const mobile = {matches:false, addEventListener(name,f){this.change=f;}};
   const screen = {matches:compact, addEventListener(name,f){this.change=f;}};
   const app = vm.createContext({
+    CSS:{escape:String},
     document:{
+      activeElement:{},
       body:{classList:{contains:k=>classes.has(k),toggle:(k,on)=>on?classes.add(k):classes.delete(k)}},
       querySelector:selector=>elements[selector], addEventListener(name,f){ events[name]=f; }
     },
     window:{matchMedia:q=>q.includes("1010px")?mobile:screen,addEventListener(){},scrollTo(){}},
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
-    fetch:()=>new Promise(()=>{}), setInterval(){}
+    fetch:()=>new Promise(()=>{}), setInterval(f){app.tick=f;}
   });
-  for (const file of ["devices.js","app.js"]) {
+  for (const file of ["network.js","devices.js","app.js"]) {
     vm.runInContext(readFileSync("frostscope/static/"+file,"utf8"), app, {filename:file});
   }
   app.updateSidebarLayout();
@@ -86,4 +88,99 @@ test("a browser that blocks storage still lets the user toggle the sidebar", () 
   assert.equal(toggle["aria-expanded"],"false");
   app.toggleSidebar();
   assert.equal(toggle["aria-expanded"],"true");
+});
+
+test("live results follow the first surviving row and retain horizontal scroll", () => {
+  const {app,elements}=dashboard();
+  const win=app.window;
+  const moves=[];
+  Object.assign(win,{scrollX:0,scrollY:600,innerHeight:800,scrollTo(x,y){moves.push(y);win.scrollY=y;}});
+  let table={scrollLeft:74,scrollTop:0};
+  const row=(anchor,y)=>({dataset:{anchor},getBoundingClientRect:()=>({top:y-win.scrollY,bottom:y+80-win.scrollY})});
+  let rows=[row("offscreen",430),row("first",570),row("second",650),row("later",1500)];
+  elements["#page"]={
+    querySelectorAll:s=>s===".tablebox"?[table]:rows,
+    querySelector:s=>rows.find(r=>s===`[data-anchor="${r.dataset.anchor}"]`)
+  };
+  const restore=app.rememberPosition();
+  // The first row disappeared, and a new row was added above the second.
+  rows=[row("new",660),row("second",740)];
+  table={scrollLeft:0,scrollTop:0};
+  win.scrollY=0;
+  restore();
+  assert.deepEqual(moves,[690]);
+  assert.equal(table.scrollLeft,74);
+  // Browsers with native scroll anchoring must not be adjusted a second time.
+  const anchored=app.rememberPosition();
+  rows=[row("new",600),row("second",680)];
+  win.scrollY-=60;
+  anchored();
+  assert.deepEqual(moves,[690]);
+  const lost=app.rememberPosition();
+  rows=[];win.scrollY=0;
+  lost();
+  assert.deepEqual(moves,[690,630]);
+  win.scrollY=0;
+  app.rememberPosition()();
+  assert.deepEqual(moves,[690,630]);
+});
+
+test("a final result during a swipe waits for momentum and is drawn once before the next poll",async()=>{
+  const {app,events}=dashboard();
+  let now=10000;
+  app.Date={now:()=>now};
+  const draws=[];
+  app.refresh=async()=>vm.runInContext("db={...db,active:null}",app);
+  app.sidebar=()=>{};
+  app.render=(keep,live)=>{draws.push([keep,live]);vm.runInContext("deferredPage=false",app);};
+  vm.runInContext('page="network";db={settings:{},active:1,runs:[],deviceFavorites:[]}',app);
+  events.touchstart({touches:[{}]});
+  await app.tick();
+  now+=1000;
+  await app.tick();
+  events.touchend({touches:[]});
+  now+=900;
+  events.scroll();
+  now+=100;
+  await app.tick();
+  assert.deepEqual(draws,[]);
+  now+=1000;
+  await app.tick();
+  now+=1000;
+  await app.tick();
+  assert.deepEqual(draws,[[true,true]]);
+});
+
+test("updating a subnet keeps the same button, keyboard tab stop and address hint",()=>{
+  const {app,elements}=dashboard();
+  const net="192.0.2", ip=net+".8";
+  const host={ip,status:"Responding",ping:"reply",latency:7,web:[],services:[]};
+  app.host=host;
+  app.insightText=()=>"";
+  vm.runInContext('db={settings:{ping:true}};hosts.set(host.ip,host);networkNets=["192.0.2"]',app);
+  const cells=Array.from({length:256},()=>({dataset:{}}));
+  const cell=cells[8]={dataset:{id:ip},className:"addressCell silent",title:"old",tabIndex:0,
+    setAttribute(k,v){this[k]=v;}};
+  const hint={dataset:{ip}},count={},gap={};
+  const nodes={".addressGrid":{children:cells},".addressHint":hint,".section small":count,".quietRange":gap};
+  app.document.querySelectorAll=()=>[{dataset:{anchor:net},querySelector:k=>nodes[k]}];
+  app.document.createElement=()=>({content:{}});
+  elements["#mapSubnet"]={value:"all"};
+  elements["#mapStatus"]={innerHTML:"Scanning…"};
+  elements[".mapToolbar"]={isEqualNode:()=>true};
+  assert.equal(app.refreshNetworkMap(),true);
+  assert.equal(cells[8],cell);
+  assert.equal(cell.tabIndex,0);
+  assert.equal(cell.className,"addressCell lit ping");
+  assert.equal(cell["aria-label"],"192.0.2.8 · Ping 7 ms");
+  assert.equal(hint.textContent,cell.title);
+  assert.equal(count.textContent,"1 of 1 responding");
+  assert.equal(elements["#mapStatus"].innerHTML,"");
+  host.ping="silent";host.status="No response";
+  assert.equal(app.refreshNetworkMap(),true);
+  assert.equal(cell.className,"addressCell silent");
+  assert.equal(count.textContent,"0 of 1 responding");
+  assert.match(gap.innerHTML,/\.8/);
+  vm.runInContext("hosts.clear()",app);
+  assert.equal(app.refreshNetworkMap(),false);
 });

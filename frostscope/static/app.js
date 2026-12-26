@@ -136,7 +136,6 @@ function toggleSidebar(){
 }
 compactScreen.addEventListener("change",updateSidebarLayout);
 const menuOpen=()=>document.body.classList.contains("menuOpen");
-let deferredPage=false;
 function setMenu(open,restore=false){
   const wasOpen=menuOpen();
   document.body.classList.toggle("menuOpen",open);
@@ -147,9 +146,6 @@ function setMenu(open,restore=false){
     $("#sidebar .sel")?.focus({preventScroll:true});
   }else if(wasOpen){
     if(restore)toggle?.focus({preventScroll:true});
-    const redraw=deferredPage;
-    deferredPage=false;
-    if(restore&&redraw)render(true).catch(problem);
   }
 }
 mobileMenu.addEventListener("change",()=>{
@@ -267,7 +263,7 @@ function controls(s){
   return `<div class="actions">${db.settings.previews?btn("shot-view","Preview website","eye","only quiet",s.id):""}${btn("favorite",s.favorite?"Remove favorite":"Add favorite","star","only quiet "+(s.favorite?"gold":""),s.id)}${btn("detail","View details","detail","only quiet",s.id)}${btn("exclude",s.excluded?"Resume checks":"Do not scan again","ban","only quiet "+(s.excluded?"red":""),s.id)}</div>`;
 }
 function card(s,fav=false){
-  return `<article data-key="${s.id}" draggable="${fav}" class="card"><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}${s.label?`<small class="named">${esc(s.label)}</small>`:""}<small title="${esc(addressOf(s))}">${esc(addressOf(s))}</small>${reverseLabel(s)}</div></div><div class="section">${badge(s)}${controls(s)}</div></article>`;
+  return `<article data-key="${s.id}" data-anchor="${fav?"fav":"site"}-${s.id}" draggable="${fav}" class="card"><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}${s.label?`<small class="named">${esc(s.label)}</small>`:""}<small title="${esc(addressOf(s))}">${esc(addressOf(s))}</small>${reverseLabel(s)}</div></div><div class="section">${badge(s)}${controls(s)}</div></article>`;
 }
 function matchesStatus(s,filter){
   return !filter||filter===stateOf(s)||(filter==="online"&&s.state==="online"&&!s.excluded)||
@@ -284,7 +280,7 @@ function results(){
   $("#count").textContent=`${num(visible.length)} ${visible.length===1?"endpoint":"endpoints"}`;
   $("#results").innerHTML=!visible.length?empty(db.sites.length?"No matching websites":"Your directory is empty",db.sites.length?"Try a different filter or search.":"Run a scan or import a CSV from Settings."):
     layout==="tiles"?`<div class="cards">${visible.map(s=>card(s)).join("")}</div>`:
-    `<div class="tablebox"><table><thead><tr><th>Website</th><th>Custom name</th><th>Address</th><th>State</th><th>HTTP</th><th>Last seen</th><th></th></tr></thead><tbody>${visible.map(s=>`<tr>
+    `<div class="tablebox"><table><thead><tr><th>Website</th><th>Custom name</th><th>Address</th><th>State</th><th>HTTP</th><th>Last seen</th><th></th></tr></thead><tbody>${visible.map(s=>`<tr data-anchor="site-${s.id}">
     <td><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}<small>${esc(s.category||(isRedirect(s)&&!s.landing?"Destination unverified":s.landing_mime||s.mime)||s.url.split(":")[0].toUpperCase())}</small></div></div></td>
     <td class="customName"><a href="#site/${s.id}" title="Edit custom name" aria-label="Edit custom name for ${esc(nameOf(s))}">${s.label?esc(s.label):'<span>—</span>'}</a></td>
     <td class="mono destination" title="${esc(addressOf(s))}">${endpoint(s,addressOf(s))}${reverseLabel(s)}</td><td>${badge(s)}</td><td><code>${statusOf(s)}</code></td>
@@ -292,7 +288,7 @@ function results(){
 }
 
 function timeline(items){
-  return items.length?`<div class="panel timeline">${items.map(e=>`<div class="event"><div><b>${esc(e.kind)}</b> ${e.site?`<a href="#site/${e.site}">${esc(e.ip?e.ip+":"+e.port:"Details")}</a>`:""}<p>${esc(e.message)}</p></div><small>${date(e.ts)}</small></div>`).join("")}</div>`:empty("No changes yet");
+  return items.length?`<div class="panel timeline">${items.map(e=>`<div class="event" data-anchor="event-${e.id}"><div><b>${esc(e.kind)}</b> ${e.site?`<a href="#site/${e.site}">${esc(e.ip?e.ip+":"+e.port:"Details")}</a>`:""}<p>${esc(e.message)}</p></div><small>${date(e.ts)}</small></div>`).join("")}</div>`:empty("No changes yet");
 }
 function preview(s,doc){
   return (doc&&db.settings.previews?`<div class="snapshot"><small>Page excerpt</small><iframe sandbox="" tabindex="-1" title="Static page preview" srcdoc="${esc(`<!doctype html><meta charset="utf-8"><style>body{font:18px Arial;color:#1f3651;background:white;padding:26px;overflow:hidden;overflow-wrap:anywhere}a{color:#206fce}button,.field{display:block;margin:10px;padding:12px;border:1px solid #b1c3d5;border-radius:5px}header,nav{padding:16px;background:#e3f3ff}table{border-collapse:collapse}td,th{padding:6px;border:1px solid #dee7ef}</style>`+doc)}"></iframe></div>`:
@@ -380,7 +376,7 @@ const checkLabel=state=>({open:"TCP open",closed:"TCP closed",responded:"SNMPv3 
 function serviceRow(s){
   const status=s.responding?"online":s.state==="unknown"?"missing":"";
   const inactive=s.monitored?"":`<small>${s.excluded?"Excluded":"Unmonitored"}</small>`;
-  return `<tr><td class="mono">${esc(s.ip)}${reverseLabel(s)}</td><td><b>${esc(s.protocol)}</b></td>
+  return `<tr data-anchor="${esc(s.ip)}-${esc(s.protocol)}-${s.port}"><td class="mono">${esc(s.ip)}${reverseLabel(s)}</td><td><b>${esc(s.protocol)}</b></td>
     <td class="mono">${s.port}/${s.transport}</td>
     <td><span class="pill ${status}"><i></i>${esc(checkLabel(s.state))}</span>${inactive}</td>
     <td>${esc(date(s.first))}</td><td title="${esc(date(s.last))}">${esc(age(s.last))}</td>
@@ -461,7 +457,7 @@ function targeted(){
 function runs(){
   return heading("Scan history","Completed, interrupted and scheduled checks.")+scanProgress()+
   (db.runs.length?`<div class="tablebox"><table><thead><tr><th>Scan</th><th>Status</th><th>Checks</th><th>Web responses</th><th>Service responses</th><th>Ping replies</th><th>New sites</th><th>Duration</th><th></th></tr></thead><tbody>
-  ${db.runs.map(r=>`<tr><td><b class="capitalize">${esc(r.mode)}</b> #${r.id}<small>${date(r.started)}</small></td><td>${esc(r.state)}</td><td>${num(r.done)} / ${num(r.total)}</td><td>${r.mode==="services"?"—":num(r.hits)}</td><td>${r.service_checks?`${num(r.service_hits)} / ${num(r.service_checks)}`:"—"}</td><td>${runPings(r)}</td><td>${r.mode==="services"?"—":num(r.added)}</td><td>${Math.round((r.ended||Date.now()/1000)-r.started)}s</td><td>${btn("run","Results","detail","",r.id)}</td></tr>`).join("")}</tbody></table></div>`:empty("No scans yet","Run a scan or review the schedule in Settings."));
+  ${db.runs.map(r=>`<tr data-anchor="run-${r.id}"><td><b class="capitalize">${esc(r.mode)}</b> #${r.id}<small>${date(r.started)}</small></td><td>${esc(r.state)}</td><td>${num(r.done)} / ${num(r.total)}</td><td>${r.mode==="services"?"—":num(r.hits)}</td><td>${r.service_checks?`${num(r.service_hits)} / ${num(r.service_checks)}`:"—"}</td><td>${runPings(r)}</td><td>${r.mode==="services"?"—":num(r.added)}</td><td>${Math.round((r.ended||Date.now()/1000)-r.started)}s</td><td>${btn("run","Results","detail","",r.id)}</td></tr>`).join("")}</tbody></table></div>`:empty("No scans yet","Run a scan or review the schedule in Settings."));
 }
 async function refresh(){
   db=await api("state");
@@ -470,9 +466,59 @@ async function refresh(){
   if(snapshot && (snapshot.ts<Date.now()/1000-2592000 || snapshot.privacy!==privacyKey()))snapshot=null;
   $("#access").hidden=true;$("#app").hidden=false;
 }
-async function render(keep=false){
+// Wait for the finger to lift and for momentum scrolling to settle. The poller
+// keeps fetching state and retries even if the last update ended the scan.
+let deferredPage=false, touching=false, movingUntil=0;
+function noteMotion(){movingUntil=Date.now()+250}
+for(const type of ["touchstart","touchend","touchcancel"]){
+  document.addEventListener(type,e=>{touching=e.touches.length>0;noteMotion()},{passive:true});
+}
+document.addEventListener("scroll",noteMotion,{capture:true,passive:true});
+function livePaused(){
+  return touching||Date.now()<movingUntil||menuOpen()||$("#modal").open||asking||dragged||
+    document.activeElement.closest?.(".toolbar, .mapToolbar :focus-visible")||!$("#tip").hidden;
+}
+
+// Capture immediately before updating the DOM, after any slow API requests.
+// Follow the first visible result that survives the update. This includes
+// inserts above the viewport and the progress banner appearing or disappearing.
+function rememberPosition(){
+  const root=$("#page"), y=window.scrollY;
+  const tables=()=>Array.from(root.querySelectorAll(".tablebox"));
+  const offsets=tables().map(t=>[t.scrollLeft,t.scrollTop]);
+  const anchors=[];
+  if(y>0){
+    for(const item of root.querySelectorAll("[data-anchor]")){
+      const rect=item.getBoundingClientRect();
+      if(rect.top>=window.innerHeight)break;
+      if(rect.bottom<=0)continue;
+      // Near the top of a page keep the heading and controls still instead.
+      if(!anchors.length&&rect.top>window.innerHeight/3)break;
+      anchors.push([item.dataset.anchor,rect.top]);
+    }
+  }
+  return ()=>{
+    if(offsets.length)tables().forEach((t,i)=>{
+      const offset=offsets[i];
+      if(offset&&offset[0]!==t.scrollLeft)t.scrollLeft=offset[0];
+      if(offset&&offset[1]!==t.scrollTop)t.scrollTop=offset[1];
+    });
+    if(y<=0)return;
+    let target=y;
+    for(const [key,top] of anchors){
+      const item=root.querySelector(`[data-anchor="${CSS.escape(key)}"]`);
+      if(!item)continue;
+      target=item.getBoundingClientRect().top-top+window.scrollY;
+      break;
+    }
+    if(Math.abs(window.scrollY-target)>0.5)window.scrollTo(window.scrollX,target);
+  };
+}
+
+async function render(keep=false,live=false){
   if(!db)return;
   const token=++renderId;
+  deferredPage=false;
   hidePreview();
   let [to,id]=location.hash.slice(1).split("/");
   if(!["home","sites","devices","network","history","settings","activity","runs","logs","site","scan","dns","unifi","services"].includes(to)||
@@ -480,6 +526,7 @@ async function render(keep=false){
     to=db.settings.homepage?"home":"sites";
   }
   if(page!==to){
+    live=false;
     setNetworkFocus(false);
     if(!["devices","network"].includes(to))snapshot=null;
     if(page==="dns"||page==="unifi")$("#modal").close();
@@ -489,12 +536,16 @@ async function render(keep=false){
     window.scrollTo(0,0);
   }
   sidebar();
-  if(page==="home"&&db.deviceFavorites.length)await loadNetwork();
+  if(page==="network"||(page==="home"&&db.deviceFavorites.length))await loadNetwork();
   if(token!==renderId)return;
   const content=page==="logs"?logsView():page==="settings"?settingsView():page==="activity"?heading("Activity","Latest discoveries and status changes.")+timeline(db.events):
-    page==="runs"?runs():page==="site"?await details(find(id)):page==="scan"?targeted():page==="devices"?await devicesView():page==="network"?await networkView():page==="services"?await servicesView():page==="dns"?await dns():page==="unifi"?await insightsView():directoryView(page==="home");
-  if(token!==renderId)return;
-  $("#page").innerHTML=content;
+    page==="runs"?runs():page==="site"?await details(find(id)):page==="scan"?targeted():page==="devices"?await devicesView():page==="network"?null:page==="services"?await servicesView():page==="dns"?await dns():page==="unifi"?await insightsView():directoryView(page==="home");
+  if(token!==renderId||!db)return;
+  if(live&&livePaused()){deferredPage=true;return}
+  const restore=live&&rememberPosition();
+  if(page==="network"){
+    if(!live||!refreshNetworkMap())$("#page").innerHTML=networkView();
+  }else $("#page").innerHTML=content;
   if(page==="logs")await openLogs(id);
   if(page==="settings"){
     filterChecks();
@@ -502,6 +553,7 @@ async function render(keep=false){
   }
   if($("#results"))results();
   if($("#deviceRows"))deviceRows();
+  if(restore)restore();
   if(page==="site")loadDetailPicture();
 }
 async function reload(){await refresh();await render(true)}
@@ -663,11 +715,20 @@ document.addEventListener("drop",async e=>{
 document.addEventListener("dragend",()=>dragged=null);
 window.addEventListener("hashchange",()=>{setMenu(false);render().catch(problem)});
 let polling=false,lastPoll=0;
+async function drawLiveResults(){
+  if(!deferredPage||livePaused())return;
+  if(snapshot&&["devices","network"].includes(page)){deferredPage=false;return}
+  await render(true,true);
+}
 setInterval(async()=>{
   if(!db||asking||polling||document.hidden||$("#modal").open||dragged)return;
-  if(Date.now()-lastPoll<(db.active||db.pluginBusy||db.unifiBusy?2600:15000))return;
-  lastPoll=Date.now();polling=true;
+  polling=true;
   try{
+    if(Date.now()-lastPoll<(db.active||db.pluginBusy||db.unifiBusy?2600:15000)){
+      await drawLiveResults();
+      return;
+    }
+    lastPoll=Date.now();
     const old=db,past=snapshot;await refresh();
     const insightsChanged=old.settings.unifi!==db.settings.unifi||old.unifiRevision!==db.unifiRevision;
     const inventoryChanged=insightsChanged||old.deviceFavorites.join()!==db.deviceFavorites.join()||old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||
@@ -676,12 +737,8 @@ setInterval(async()=>{
     const resultsChanged=inventoryChanged&&["home","sites","devices","network","history","activity","runs","services"].includes(page);
     const dnsChanged=page==="dns"&&(!db.settings.pihole||insightsChanged||old.active&&!db.active||old.runs[0]?.id!==db.runs[0]?.id||old.pluginBusy||db.pluginBusy||$("#dnsServers")?.ariaBusy==="true");
     const refreshInsights=page==="unifi"&&(insightsChanged||db.unifiBusy||old.unifiBusy||insightsUI.info?.busy);
-    if(resultsChanged||dnsChanged||refreshInsights){
-      if(menuOpen())deferredPage=true;
-      else if(!document.activeElement.closest?.(".toolbar, .mapToolbar :focus-visible")&&$("#tip").hidden){
-        await render(true);
-      }
-    }
+    if(resultsChanged||dnsChanged||refreshInsights)deferredPage=true;
+    await drawLiveResults();
     sidebar();
     if(page==="settings"&&$("#updates")&&!asking&&JSON.stringify(old.updates)!==JSON.stringify(db.updates)){
       $("#updates").innerHTML=updatePanel(db.updates);

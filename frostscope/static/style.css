@@ -570,7 +570,7 @@ dialog:has(#largePicture){width:min(96vw,1240px)}
 .networkFocus .subnetCard{
   padding:10px;width:100%;
   max-width:clamp(360px,100vh - 232px,760px);
-  max-width:clamp(360px,100dvh - 232px,760px)
+  max-width:clamp(360px,100svh - 232px,760px)
 }
 .networkFocus .subnetCard .section{margin-bottom:6px}
 .networkFocus .quietRange{margin-top:6px}

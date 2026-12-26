@@ -37,32 +37,39 @@ function responseColor(h) {
   return h.ping === "unavailable" ? "unavailable" : "untested";
 }
 
-function subnetCard(net) {
-  const cells = [];
-  let quiet = 0, longest = 0, last = 0, online = 0, eligible = 0, first = true;
+function subnetData(net) {
+  const addresses = [];
+  let quiet = 0, longest = 0, last = 0, online = 0, eligible = 0;
   for (let i=0;i<256;i++) {
     const h = hosts.get(net+"."+i);
+    addresses.push(h);
     quiet = h?.status === "No response" ? quiet+1 : 0;
     if (quiet > longest) {longest=quiet;last=i}
-    if (!h) {
-      cells.push('<span aria-hidden="true" class="outside"></span>');
-      continue;
-    }
+    if (!h) continue;
     if (!h.excluded) eligible++;
     if (h.status === "Responding") online++;
-    const label = esc(addressLabel(h));
-    cells.push(`<button type="button" class="addressCell ${cellColor(h)}"
-      style="grid-row:${1+Math.floor(i/16)};grid-column:${1+i%16}" data-do="network-host" data-id="${h.ip}"
-      tabindex="${first?0:-1}" aria-label="${label}" title="${label}"><span>${i}</span></button>`);
-    first=false;
   }
   const span = longest > 1 ? `.${last-longest+1}–.${last} · ${longest} addresses` : `.${last}`;
+  const gap = longest ? `Longest stretch with no response <b>${span}</b>` : "No confirmed gaps";
+  return {addresses, count:`${online} of ${eligible} responding`, gap};
+}
+
+function subnetCard(net) {
+  const {addresses,count,gap} = subnetData(net);
+  const first = addresses.findIndex(Boolean);
+  const cells = addresses.map((h,i)=>{
+    if (!h) return '<span aria-hidden="true" class="outside"></span>';
+    const label = esc(addressLabel(h));
+    return `<button type="button" class="addressCell ${cellColor(h)}"
+      style="grid-row:${1+Math.floor(i/16)};grid-column:${1+i%16}" data-do="network-host" data-id="${h.ip}"
+      tabindex="${first===i?0:-1}" aria-label="${label}" title="${label}"><span>${i}</span></button>`;
+  });
   const zoom = mapSubnet === "all" ? net : "all";
-  return `<article class="subnetCard panel">
-    <div class="section"><div><h2>${net}.0/24</h2><small>${online} of ${eligible} responding</small></div>
+  return `<article class="subnetCard panel" data-anchor="${net}">
+    <div class="section"><div><h2>${net}.0/24</h2><small>${count}</small></div>
       ${btn("network-zoom",zoom==="all"?"All networks":"Expand "+net+".0/24",zoom==="all"?"grid":"open","only",zoom)}</div>
     <div class="addressGrid" role="group" aria-label="Addresses in ${net}.0/24">${cells.join("")}</div>
-    <div class="quietRange">${longest?`Longest stretch with no response <b>${span}</b>`:"No confirmed gaps"}</div>
+    <div class="quietRange">${gap}</div>
     <div class="addressHint">Select a square for details</div>
   </article>`;
 }
@@ -99,11 +106,48 @@ function networkSummary() {
     </section>`;
 }
 
-async function networkView() {
-  await loadNetwork();
+function networkView() {
   return heading("Network map","Each square is one IP, from .0 to .255. Split colors show multiple responses.",
-    networkActions()) + snapshotBar() +
+    networkActions()) + `<div id="mapStatus">${snapshotBar()}</div>` +
     `<div id="mapContent">${networkSummary()}${networkCards()}</div>`;
+}
+
+// Leave the grid, keyboard position and current address hint in place during a scan.
+// A changed address range or a switch out of history needs a new grid.
+function refreshNetworkMap() {
+  const selector = $("#mapSubnet");
+  if (!selector || selector.value!==mapSubnet || $(".snapshotBar")) return false;
+  const list = mapSubnet==="all" ? networkNets : [mapSubnet];
+  const cards = document.querySelectorAll("#mapContent .subnetCard");
+  if (cards.length!==Math.min(mapLimit,list.length) ||
+      (list.length>mapLimit)!==!!$('[data-do="network-more"]')) return false;
+  for (const [index,card] of cards.entries()) {
+    const net = list[index];
+    if (card.dataset.anchor!==net) return false;
+    const {addresses,count,gap} = subnetData(net);
+    const cells = card.querySelector(".addressGrid").children;
+    const hint = card.querySelector(".addressHint");
+    for (const [i,h] of addresses.entries()) {
+      const cell = cells[i];
+      if (cell.dataset.id!==h?.ip) return false;
+      if (!h) continue;
+      const color = "addressCell "+cellColor(h), label = addressLabel(h);
+      if (cell.className!==color) cell.className=color;
+      if (cell.title!==label) {
+        cell.title=label;
+        cell.setAttribute("aria-label",label);
+        if (hint.dataset.ip===h.ip) hint.textContent=label;
+      }
+    }
+    const total = card.querySelector(".section small"), quiet = card.querySelector(".quietRange");
+    if (total.textContent!==count) total.textContent=count;
+    if (quiet.innerHTML!==gap) quiet.innerHTML=gap;
+  }
+  $("#mapStatus").innerHTML=scanProgress();
+  const toolbar = $(".mapToolbar"), next = document.createElement("template");
+  next.innerHTML=networkSummary();
+  if (!toolbar.isEqualNode(next.content.firstElementChild)) toolbar.replaceWith(next.content);
+  return true;
 }
 
 function chooseSubnet(net) {
@@ -144,7 +188,11 @@ document.addEventListener("change",e=>{
 });
 function showAddress(e) {
   const cell=e.target.closest(".addressCell");
-  if (cell) cell.closest(".subnetCard").querySelector(".addressHint").textContent=cell.title;
+  if (cell) {
+    const hint = cell.closest(".subnetCard").querySelector(".addressHint");
+    hint.dataset.ip=cell.dataset.id;
+    hint.textContent=cell.title;
+  }
 }
 document.addEventListener("pointerover",showAddress);
 document.addEventListener("focusin",showAddress);

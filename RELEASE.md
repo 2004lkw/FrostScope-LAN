@@ -1,7 +1,7 @@
-# FrostScope v0.7.3
+# FrostScope v0.7.4
 
-Tap **Focus view** in Full network or Network map to make more room for the data. Filters, history and exports stay available. Choose **Exit focus** or press Escape to return.
+Network map now updates squares in place during scans. You can keep reading a subnet as results come in, including when the scan finishes.
 
-Use **Hide sidebar** or **Show sidebar** to set a layout for this browser. On narrow screens, **Menu** opens the drawer. Full network wraps device details into labeled rows on tablets, and focused subnet grids adapt to the screen height.
+Live views wait for touch scrolling to settle. Full network and other result lists keep the visible row and horizontal table position when data changes. Saved network snapshots stay still during live scans.
 
-Install from **Settings → Updates → Check for updates → Update now**. No Portainer changes or new scans are needed.
+Install from **Settings → Updates → Check for updates → Update now**, then reload any open dashboard tabs. No Portainer changes or new scans are needed.
