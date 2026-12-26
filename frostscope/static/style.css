@@ -48,6 +48,10 @@ form label{margin:18px 0}form p{font-size:13px}
   #sidebar .brand img{width:31px}
 }
 main{margin-left:var(--rail)}
+.sidebarHidden #sidebar,.networkFocus #sidebar,.networkFocus #bar{display:none}
+.sidebarHidden main,.networkFocus main{margin-left:0}
+.sidebarToggle{min-height:44px;padding:8px 12px;color:var(--ice)}
+@media(max-width:1010px){.sidebarToggle{display:none}}
 #bar{display:flex;align-items:center;height:76px;padding:0 clamp(20px,3vw,50px);gap:16px;border-bottom:1px solid var(--line)}
 .crumb,.right,.row,.schedule,.actions,.section,.heading,.event,.pair,.setup,.savebar,.toggle{display:flex;align-items:center;gap:12px;min-width:0}
 .crumb{color:#bbcee2;font-size:14px;gap:8px}.crumb svg{color:#6abcf0}
@@ -498,3 +502,84 @@ dialog:has(#largePicture){width:min(96vw,1240px)}
 .wifiBars i:nth-child(3){height:9px}
 .wifiBars i:nth-child(4){height:11px}
 .wifiBars i:nth-child(5){height:14px}
+
+/* Use the width available to the table, including after a sidebar change. */
+#deviceRows{container:devices / inline-size}
+@media(min-width:566px){
+  #deviceRows td[data-field="Last seen"]{white-space:normal}
+  @container devices (max-width:1400px){
+    #deviceRows th,#deviceRows td{padding-inline:6px}
+  }
+  @container devices (max-width:1250px){
+    #deviceRows .deviceTable,#deviceRows thead,#deviceRows tbody{display:block}
+    #deviceRows tr{
+      display:grid;align-items:center;
+      grid-template-columns:174px minmax(0,1.1fr) minmax(0,1.35fr) 118px minmax(0,1fr) minmax(0,.85fr) var(--service-column,) minmax(0,1fr)
+    }
+    #deviceRows .withServices{--service-column:minmax(0,1fr)}
+    #deviceRows thead{background:#14283d}
+    #deviceRows tbody{border-top:1px solid var(--line)}
+    #deviceRows tbody:hover{background:#12283f}
+    #deviceRows th,#deviceRows td,#deviceRows tr:first-child>td:first-child{
+      position:static;box-shadow:none;border:0;background:transparent;min-width:0;max-width:none;
+      white-space:normal;overflow-wrap:anywhere;padding:9px 8px
+    }
+    #deviceRows .clientHeading,#deviceRows .noClient,#deviceRows .noClient~[data-label]{display:none}
+    #deviceRows .clientName,#deviceRows td[data-label]{
+      order:1;align-self:stretch;background:#0c1c2e;padding:8px 14px
+    }
+    #deviceRows .clientName{grid-column:1/3}
+    #deviceRows .clientMac{grid-column:3/5}
+    #deviceRows .clientSignal{grid-column:5/7}
+    #deviceRows .clientBand{grid-column:7/-1}
+    #deviceRows .clientName small{display:inline}
+    #deviceRows .clientName small::before{content:" · "}
+    #deviceRows td::before{display:block;margin-bottom:3px;font-size:11px;font-weight:550;color:var(--muted)}
+    #deviceRows .clientName::before{content:"UniFi device"}
+    #deviceRows [data-label]::before{content:attr(data-label)}
+    #deviceRows .clientSignal .wifiLevel{line-height:28px}
+    #deviceRows .clientBand::before{margin-bottom:7px}
+    #deviceRows tr+tr{border-top:1px solid var(--line)}
+  }
+  @container devices (max-width:895px){
+    #deviceRows thead{display:none}
+    #deviceRows tr{grid-template-columns:minmax(173px,1.12fr) minmax(180px,1.2fr) minmax(0,1fr) minmax(115px,.9fr)}
+    #deviceRows td[data-field]::before{content:attr(data-field)}
+    #deviceRows .clientName,#deviceRows td[data-label]{grid-column:auto;padding-inline:8px}
+    #deviceRows .clientName{grid-column:1}
+    #deviceRows td[data-field="Last seen"]{grid-column:4}
+    #deviceRows .deviceIp{margin-left:-6px}
+    #deviceRows td[data-field]{align-self:stretch}
+  }
+  @container devices (max-width:600px){
+    #deviceRows tr{grid-template-columns:repeat(2,minmax(0,1fr))}
+    #deviceRows td[data-field="Last seen"]{grid-column:2}
+  }
+}
+
+/* Focus is temporary. It leaves filters, history and the saved sidebar choice intact. */
+.networkActions button{min-height:42px}
+.networkFocus #page{max-width:none;padding:0 16px 10px}
+.networkFocus .heading{margin:0;padding:10px 0;flex-wrap:wrap;position:sticky;top:0;z-index:3;background:var(--bg)}
+.networkFocus .heading h1{font-size:22px}
+.networkFocus .heading p,.networkFocus .hostMetrics,.networkFocus .mapLegend,
+.networkFocus .addressHint,.networkFocus .mapStats{display:none}
+.networkFocus .mapToolbar{padding:8px 12px}
+.networkFocus .subnetCards{margin:10px 0 0;gap:12px;justify-items:center}
+/* Leave space for the heading, layer controls and subnet captions on a short screen. */
+.networkFocus .subnetCard{
+  padding:10px;width:100%;
+  max-width:clamp(360px,100vh - 232px,760px);
+  max-width:clamp(360px,100dvh - 232px,760px)
+}
+.networkFocus .subnetCard .section{margin-bottom:6px}
+.networkFocus .quietRange{margin-top:6px}
+.networkFocus .quietRange b{display:inline;margin-left:5px}
+.networkFocus .subnetCards.single{grid-template-columns:minmax(0,760px)}
+@container (min-width:390px){.networkFocus .addressCell span{display:inline}}
+@media(min-width:670px){.networkFocus .toolbar .search{flex-basis:180px}}
+@media(max-width:740px){
+  .networkActions{gap:6px}
+  .networkActions button{padding:8px}
+  .networkFocus #page{padding-inline:10px}
+}

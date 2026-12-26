@@ -25,6 +25,10 @@ const paths={
  detail:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v6M12 7h.01",
  open:"M14 3h7v7M21 3 10 14M10 5H4v15h15v-6",
  stop:"M6 6h12v12H6z",close:"M5 5l14 14M5 19 19 5",menu:"M3 6h18M3 12h18M3 18h18",
+ panelLeft:"M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16m7-11-3 3 3 3",
+ panelRight:"M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16m5-11 3 3-3 3",
+ expand:"M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",
+ shrink:"M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5",
  grid:"M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
  check:"M4 12l5 5L20 6",back:"M19 12H5m6-6-6 6 6 6",sync:"M20 11a8 8 0 0 0-14-5L3 9M3 4v5h5M4 13a8 8 0 0 0 14 5l3-3M21 20v-5h-5"
 };
@@ -83,6 +87,7 @@ function resetDialog(){
     </form>`);
 }
 function lock(){
+  setNetworkFocus(false);
   setMenu(false);
   resetDNS();resetInsights();hosts.clear();snapshot=null;historyPage=[];$("#page").replaceChildren();$("#modal").replaceChildren();
   db=null;$("#app").hidden=true;$("#access").hidden=false;$("#modal").close();hidePreview();$("#login input:enabled").focus();
@@ -108,6 +113,28 @@ function showDialog(title,contents){
   d.showModal();
 }
 const mobileMenu=window.matchMedia("(max-width: 1010px)");
+// The temporary phone drawer is independent of the saved wide-screen layout.
+const compactScreen=window.matchMedia("(max-width: 1190px), (max-width: 1400px) and (any-pointer: coarse)");
+const sidebarKey="frostscope.sidebar";
+let sidebarChoice=null;
+try{sidebarChoice=localStorage.getItem(sidebarKey)}catch{/* Storage can be disabled. */}
+function updateSidebarLayout(){
+  const hidden=sidebarChoice==="hidden"||(sidebarChoice!=="shown"&&compactScreen.matches);
+  document.body.classList.toggle("sidebarHidden",hidden&&!mobileMenu.matches);
+  const toggle=$('#bar [data-do="sidebar"]');
+  if(!toggle)return;
+  const label=hidden?"Show sidebar":"Hide sidebar";
+  toggle.title=label;
+  toggle.setAttribute("aria-label",label);
+  toggle.setAttribute("aria-expanded",String(!hidden));
+  toggle.innerHTML=icon(hidden?"panelRight":"panelLeft",20)+`<span>${label}</span>`;
+}
+function toggleSidebar(){
+  sidebarChoice=document.body.classList.contains("sidebarHidden")?"shown":"hidden";
+  try{localStorage.setItem(sidebarKey,sidebarChoice)}catch{/* Keep the choice for this session. */}
+  updateSidebarLayout();
+}
+compactScreen.addEventListener("change",updateSidebarLayout);
 const menuOpen=()=>document.body.classList.contains("menuOpen");
 let deferredPage=false;
 function setMenu(open,restore=false){
@@ -125,9 +152,17 @@ function setMenu(open,restore=false){
     if(restore&&redraw)render(true).catch(problem);
   }
 }
-mobileMenu.addEventListener("change",()=>{if(!mobileMenu.matches)setMenu(false,true)});
+mobileMenu.addEventListener("change",()=>{
+  updateSidebarLayout();
+  if(!mobileMenu.matches)setMenu(false,true);
+});
 document.addEventListener("keydown",e=>{
-  if(e.key==="Escape"&&menuOpen()){e.preventDefault();setMenu(false,true)}
+  if(e.key!=="Escape"||$("#modal").open)return;
+  if(menuOpen()){e.preventDefault();setMenu(false,true)}
+  else if(networkFocused()&&!e.defaultPrevented){
+    e.preventDefault();setNetworkFocus(false);
+    $('#page [data-do="devices-focus"]')?.focus();
+  }
 });
 
 function sidebar(){
@@ -156,10 +191,13 @@ function sidebar(){
   if($("#websiteCount").textContent!==n)$("#websiteCount").textContent=n;
   const next=db.active?"Scan in progress":!db.ready?"Set up your first scan":db.next?nextScan(db.next):"Schedule paused";
   if(!$("#bar .schedule")){
-    $("#bar").innerHTML=`${btn("menu","Menu","menu","only quiet mobile")}<div class="crumb">${icon("dns",17)} <span>Home network</span></div>
+    $("#bar").innerHTML=`${btn("menu","Menu","menu","only quiet mobile")}
+      <button type="button" class="sidebarToggle" data-do="sidebar" aria-controls="sidebar"></button>
+      <div class="crumb">${icon("dns",17)} <span>Home network</span></div>
       <div class="right"><span class="schedule"><i></i><span></span></span><span id="scanControl"></span></div>`;
     const toggle=$('#bar [data-do="menu"]');
     toggle.setAttribute("aria-controls","sidebar");toggle.setAttribute("aria-expanded","false");
+    updateSidebarLayout();
   }
   $("#bar .schedule i").classList.toggle("blue",!!db.active);
   if($("#bar .schedule span").textContent!==next)$("#bar .schedule span").textContent=next;
@@ -442,6 +480,7 @@ async function render(keep=false){
     to=db.settings.homepage?"home":"sites";
   }
   if(page!==to){
+    setNetworkFocus(false);
     if(!["devices","network"].includes(to))snapshot=null;
     if(page==="dns"||page==="unifi")$("#modal").close();
     if(["sites","history","home"].includes(page))previous=page;
@@ -488,6 +527,7 @@ async function action(b){
   switch(op){
     case "logout": await api("logout",{});lock();break;
     case "menu":setMenu(true);break;
+    case "sidebar":toggleSidebar();break;
     case "menu-close":setMenu(false,true);break;
     case "close":$("#modal").close();break;
     case "change-password":passwordDialog();break;

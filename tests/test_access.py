@@ -177,6 +177,8 @@ class DashboardTests(unittest.TestCase):
         with (
             patch.dict(os.environ, FROSTSCOPE_CLEAR_INVENTORY_ONCE=key),
             patch("frostscope.jobs.Jobs.schedule"),
+            patch("frostscope.unifi.Insights.schedule"),
+            patch("frostscope.screenshots.Screenshots.schedule"),
             patch("frostscope.updates.Updates.schedule"),
         ):
             with redirect_stdout(io.StringIO()):

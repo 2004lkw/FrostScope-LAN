@@ -71,8 +71,7 @@ function visibleClients(h){
   return active.length?active:devices.slice(0,1);
 }
 function clientHeaders(label){
-  return `<th scope="col">${esc(label)}</th><th scope="col">MAC address</th>
-    <th scope="col">Signal</th><th scope="col">Band</th>`;
+  return [label,"MAC address","Signal","Band"].map(text=>`<th scope="col" class="clientHeading">${esc(text)}</th>`).join("");
 }
 function clientCells(h,d,first){
   const dns=h.unifi?.dns[0];
@@ -82,19 +81,23 @@ function clientCells(h,d,first){
     dns?`<b>${esc(dns.location)}</b><small>${esc(dns.site)} · DNS only</small>`:"—";
   const radio=wifiReading(d);
   const missing=radio?'<small>Unavailable</small>':"—";
-  return `<td class="clientName">${info}${first&&h.unifi?.warnings?.length?'<small class="missing">Check mapping</small>':""}</td>
+  const warning=first&&h.unifi?.warnings?.length;
+  return `<td class="clientName${!d&&!dns&&!warning?" noClient":""}">${info}${warning?'<small class="missing">Check mapping</small>':""}</td>
     <td class="clientMac" data-label="MAC address">${macEntry(d?.mac)}</td>
     <td class="clientSignal" data-label="Signal" title="${radio?.title||""}">${radio?.meter||missing}</td>
     <td class="clientBand" data-label="Band">${radio?.band?esc(radio.band):missing}</td>`;
 }
 // Each IP owns a row group. Shared cells span it, so two clients on one IP
 // always keep their MAC, signal and band on the same line.
-function addressRows(h,leading,trailing){
+function addressRows(h,leading,trailing,fields=[]){
   const clients=db.settings.unifi?visibleClients(h):[];
   const shared=clients.length>1?` rowspan="${clients.length}"`:"";
-  const cells=values=>values.map(value=>`<td${shared}>${value}</td>`).join("");
+  const cells=(values,start)=>values.map((value,i)=>{
+    const field=fields[start+i];
+    return `<td${shared}${field?` data-field="${esc(field)}"`:""}>${value}</td>`;
+  }).join("");
   const first=db.settings.unifi?clientCells(h,clients[0],true):"";
-  return `<tbody class="${clients.length?"hasClient":""}"><tr>${cells(leading)}${first}${cells(trailing)}</tr>
+  return `<tbody class="${clients.length?"hasClient":""}"><tr>${cells(leading,0)}${first}${cells(trailing,leading.length)}</tr>
     ${clients.slice(1).map(d=>`<tr>${clientCells(h,d,false)}</tr>`).join("")}</tbody>`;
 }
 function insightDetails(h){

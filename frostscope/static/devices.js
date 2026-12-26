@@ -34,8 +34,18 @@ async function loadNetwork(){
   if(!networkNets.includes(deviceFilter.subnet))deviceFilter.subnet="all";
 }
 
+const networkFocused=()=>document.body.classList.contains("networkFocus");
+function focusButton(){
+  return networkFocused()?btn("devices-focus","Exit focus","shrink","primary"):btn("devices-focus","Focus view","expand");
+}
+function setNetworkFocus(active){
+  if(active===networkFocused())return;
+  document.body.classList.toggle("networkFocus",active);
+  const button=$('#page [data-do="devices-focus"]');
+  if(button)button.outerHTML=focusButton();
+}
 function networkActions(){
-  return `<div class="row wrap">${btn("devices-history","30-day history","history")}
+  return `<div class="row wrap networkActions">${focusButton()}${btn("devices-history","30-day history","history")}
     ${btn("export-network","Export","download")}</div>`;
 }
 
@@ -83,6 +93,12 @@ function deviceCard(ip){
     ${deviceStar(ip)}</div></article>`;
 }
 async function deviceAction(op,id){
+  if(op==="devices-focus"){
+    setNetworkFocus(!networkFocused());
+    $('#page [data-do="devices-focus"]').focus({preventScroll:true});
+    window.scrollTo(0,0);
+    return;
+  }
   if(op==="devices-pin"||op==="devices-site"){
     const endpoint=op==="devices-site"?find(id):null;
     const ip=endpoint?endpoint.ip:id;
@@ -122,12 +138,14 @@ function filteredDevices(){
 
 function deviceRows(){
   const matched=filteredDevices();
+  const identity=["IP address","Custom name","DNS names"];
+  const results=["Status","Ping","Websites",...(servicesOn()?["Services"]:[]),"Last seen"];
+  const headers=labels=>labels.map(label=>`<th scope="col">${label}</th>`).join("");
+  const fields=[...identity,...results];
   $("#deviceCount").textContent=`${num(matched.length)} ${matched.length===1?"address":"addresses"}`;
   $("#deviceRows").innerHTML=!matched.length?empty("No matching addresses","Change your search or select All addresses."):
-    `<div class="tablebox"><table class="deviceTable${db.settings.unifi?" clientTable":""}"><thead><tr>
-      <th>IP address</th><th>Custom name</th><th>DNS names</th>
-      ${db.settings.unifi?clientHeaders("UniFi device"):""}
-      <th>Status</th><th>Ping</th><th>Websites</th>${servicesOn()?"<th>Services</th>":""}<th>Last seen</th></tr></thead>
+    `<div class="tablebox"><table class="deviceTable${db.settings.unifi?" clientTable":""}${servicesOn()?" withServices":""}"><thead><tr>
+      ${headers(identity)}${db.settings.unifi?clientHeaders("UniFi device"):""}${headers(results)}</tr></thead>
       ${matched.slice(0,deviceFilter.limit).map(h=>{
         const web=h.web.map(siteAt).filter(Boolean);
         const local=(h.dns_aliases||[]).filter(n=>n!==h.hostname);
@@ -141,7 +159,7 @@ function deviceRows(){
           `<div class="deviceSites">${web.map(s=>webAt(s,String(s.port))).join(" ")||"—"}</div>`,
           ...(servicesOn()?[h.services.map(s=>`<small>${esc(s.name)} · ${s.port}</small>`).join("")||"—"]:[]),
           `<span title="${esc(date(h.last_seen))}">${snapshot?esc(date(h.last_seen)):esc(age(h.last_seen))}</span>`
-        ]);
+        ],fields);
       }).join("")}</table></div>
       ${matched.length>deviceFilter.limit?btn("devices-more","Show more addresses","plus"):""}`;
 }

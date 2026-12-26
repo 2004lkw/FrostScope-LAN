@@ -73,6 +73,21 @@ test("no client leaves placeholders, disabling the add-on removes all four colum
   assert.doesNotMatch(app.fullNetwork(), /UniFi device|MAC address|Signal|Band|clientTable/);
 });
 
+test("compact rows use the matching field labels with either add-on disabled", () => {
+  const app = dashboard([wireless]);
+  for (const services of [true,false]) {
+    for (const unifi of [true,false]) {
+      Object.assign(app.db.settings, {services,unifi});
+      const html = app.fullNetwork();
+      const labels = [...html.matchAll(/data-field="([^"]+)"/g)].map(m=>m[1]);
+      assert.deepEqual(labels, ["IP address","Custom name","DNS names","Status","Ping","Websites",
+        ...(services?["Services"]:[]),"Last seen"]);
+      assert.equal(html.includes("withServices"), services);
+      assert.equal(html.includes("copy-mac"), unifi);
+    }
+  }
+});
+
 const value = {textContent:mac};
 const button = {parentElement:{querySelector:selector=>selector===".macValue"?value:null}};
 

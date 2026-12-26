@@ -111,7 +111,8 @@ function chooseSubnet(net) {
   mapLimit = 16;
   $("#mapContent").innerHTML = networkSummary() + networkCards();
   $("#mapSubnet").focus({preventScroll:true});
-  $("#mapContent").scrollIntoView({block:"start"});
+  if(networkFocused())window.scrollTo(0,0);
+  else $("#mapContent").scrollIntoView({block:"start"});
 }
 
 function networkDetails(ip) {

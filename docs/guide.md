@@ -35,7 +35,13 @@ FrostScope follows up to five permitted redirects on the same IP, including HTTP
 
 ## Full network and Network map
 
+For more room on a tablet, tap **Focus view**. It hides the navigation and summary panels while keeping the filters, history and export controls. Tap **Exit focus** or press Escape to restore the previous layout. Changing pages also ends focus.
+
+**Hide sidebar** and **Show sidebar** change the layout across the dashboard. The browser remembers your choice on that device. On narrow screens, use the **Menu** button to open a temporary drawer.
+
 **Full network** groups results by IP. Select a subnet or all networks, then search for a name, IP, service or port. Choose **All addresses** to see every IP in scope or **DNS without response** to review named addresses with no current positive check. Select an IP for details.
+
+On tablets, device details wrap into labeled rows. With UniFi Insights enabled, the MAC address, copy button, signal and band stay together for each client.
 
 **Network map** shows a 16 × 16 grid for each /24. Toggle **Web**, **Services**, **Ping** and **DNS** to compare results. Split colors mark multiple responses. A violet outline indicates a DNS name. The longest consecutive stretch without a response appears below the grid.
 

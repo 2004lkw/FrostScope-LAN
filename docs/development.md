@@ -17,7 +17,7 @@ Run these from the repository root with Python and Node.js installed.
 
 ```sh
 python -m unittest discover -s tests -v
-node --test tests/test_client_columns.js
+node --test tests/test_client_columns.js tests/test_layout.js
 ```
 
 The [Verify workflow](../.github/workflows/verify.yml) also checks JavaScript syntax, starts the Compose stack, renders a sample page and tests a DNS merge using isolated Pi-hole containers.
