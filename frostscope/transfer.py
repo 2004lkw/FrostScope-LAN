@@ -153,6 +153,7 @@ REPORT_FIELDS = {
         "Last seen",
         "Snapshot scan",
         "Snapshot UTC",
+        "Device name",
     ],
     "runs": [
         "Scan ID",
@@ -241,6 +242,8 @@ UNIFI_COLUMNS = [
     "UniFi Wi-Fi band",
     "UniFi signal (dBm)",
     "UniFi signal (1-5)",
+    "MAC vendor",
+    "IEEE prefix",
 ]
 
 
@@ -271,6 +274,15 @@ def extra_fields(host):
     def labels(items, key):
         return ", ".join(sorted({r[key] for r in items if r[key]}))
 
+    def mac_field(key):
+        def display(value):
+            return f"{value}/{4 * len(value)}" if key == "prefix" else value
+
+        pairs = sorted({(d["mac"], display(d[key])) for d in devices if d.get(key)})
+        if len({d["mac"] for d in devices if d["mac"]}) == 1 and pairs:
+            return pairs[0][1]
+        return ", ".join(f"{mac} · {value}" for mac, value in pairs)
+
     return [
         labels(devices + dns, "location"),
         labels(devices, "name"),
@@ -281,6 +293,8 @@ def extra_fields(host):
         wifi_field("band"),
         wifi_field("dbm"),
         wifi_field("bars"),
+        mac_field("vendor"),
+        mac_field("prefix"),
     ]
 
 
@@ -309,6 +323,7 @@ def network_file(hosts, fmt, columns=None, subnet=None, snapshot=None, unifi=Fal
             stamp(h.get("last_seen")),
             snapshot["run"] if snapshot else "",
             stamp(snapshot["ts"]) if snapshot else "",
+            h.get("device_name", ""),
             *(extra_fields(h) if unifi else []),
         ]
         for h in hosts

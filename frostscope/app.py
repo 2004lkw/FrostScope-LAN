@@ -206,6 +206,7 @@ def create(directory_path=None, password=None, scheduler=False):
                 updates=updates.status(db),
                 version=VERSION,
                 sites=sites,
+                nameRevision=get(db, "name_revision", 0),
                 deviceFavorites=[
                     row[0] for row in db.execute("SELECT ip FROM host_favorites ORDER BY created, rowid")
                 ],
@@ -259,6 +260,27 @@ def create(directory_path=None, password=None, scheduler=False):
     def saved_map(rid):
         with store.open() as db:
             return jsonify(network_history.read(db, rid))
+
+    @app.post("/api/network/name")
+    def name_device():
+        data = body()
+        ip = str(scope.private(str(data.get("ip", ""))))
+        label = data.get("label")
+        if not isinstance(label, str) or len(label) > 90 or not label.isprintable():
+            raise ValueError("Use a single line of up to 90 characters for the device name.")
+        label = label.strip()
+        with store.open(True) as db:
+            if ip not in scope.ips(settings(db)["ranges"]):
+                raise ValueError("Choose an address in Full network.")
+            row = db.execute("SELECT label FROM host_labels WHERE ip=?", (ip,)).fetchone()
+            if "previous" in data and data["previous"] != (row[0] if row else ""):
+                raise ValueError("This name has changed. Reload the page before editing it again.")
+            if label:
+                db.execute("INSERT OR REPLACE INTO host_labels(ip,label) VALUES(?,?)", (ip, label))
+            else:
+                db.execute("DELETE FROM host_labels WHERE ip=?", (ip,))
+            put(db, "name_revision", get(db, "name_revision", 0) + 1)
+        return jsonify(ok=True)
 
     @app.post("/api/network/favorite")
     def favorite_device():
@@ -376,6 +398,10 @@ def create(directory_path=None, password=None, scheduler=False):
             old = db.execute("SELECT * FROM sites WHERE id=?", (sid,)).fetchone()
             if not old:
                 abort(404)
+            if "label" in data:
+                if "previous" in data and data["previous"] != old["label"]:
+                    raise ValueError("This name has changed. Reload the page before editing it again.")
+                put(db, "name_revision", get(db, "name_revision", 0) + 1)
             for field, limit in (("label", 90), ("category", 40), ("notes", 1000)):
                 if field in data:
                     db.execute(

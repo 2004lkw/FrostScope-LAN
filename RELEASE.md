@@ -1,13 +1,10 @@
-# FrostScope v0.8.0
+# FrostScope v0.8.1
 
-Full network and Network map use icon-only expand and contract controls. The sidebar toggle is also icon-only. The header no longer labels the network.
+## MAC vendors and inline names
 
-## Website screenshots
+- **Full network** and **UniFi Insights** display the registered organization beneath each reported MAC. Search by vendor or select an IP for the exact IEEE prefix. Lookups use a bundled copy of the [IEEE registries](https://standards.ieee.org/products-programs/regauth/). MAC addresses stay local.
+- Select **Add name** or an existing name to edit in place. Press Enter or select the checkmark to save. Escape cancels the edit. Save an empty field to clear it.
+- Device names follow the IP, including addresses with no website. Website names stay separate for each port. Neither changes DNS or controller settings.
+- Export device names, MAC vendors and IEEE prefixes to CSV or HTML. Saved scans retain their original names.
 
-- Fixed missing scripts, styles and login artwork on appliance pages. Chromium screenshots, uploaded images and text excerpts are clearly labeled.
-- A failed or solid-color capture keeps the last good screenshot. You can also upload a screenshot from your own browser using the eye icon.
-- **Auto-trust certificates** is off by default. To capture a trusted device with a self-signed certificate, enable it in **Settings → Workspace → Website previews** and save. It skips certificate and hostname checks for all HTTPS screenshot requests. Then choose **Refresh screenshot** on the website.
-
-Install the dashboard through **Settings → Updates → Check for updates → Update now** and reload the tab. The changes above work with the existing browser helper.
-
-The separate **browser-0.8.0** image waits for delayed login forms, fonts and artwork. For these new loading checks, [update the browser service in Portainer](https://github.com/2004lkw/FrostScope-LAN/blob/v0.8.0/docs/installation.md#automatic-chromium-captures). Keep the same dashboard image, volume and port.
+Install through **Settings → Updates → Check for updates → Update now** and reload the dashboard. No Portainer changes are needed for these features. The optional screenshot browser stays at v0.8.0.

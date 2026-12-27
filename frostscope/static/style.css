@@ -157,11 +157,16 @@ body:has(#settings) #notice{bottom:94px}
 #updates a{display:inline-flex;align-items:center;gap:5px}
 #updates .toggle{margin-top:18px}
 #updates .alert{color:var(--coral)}
-.customName a,.named{font-weight:600;color:var(--mint)}
-.customName a{display:block;max-width:190px;overflow:hidden;text-overflow:ellipsis}
-.customName span{color:var(--muted);font-weight:400}
-.customName a:hover span{color:var(--ice)}
-.customName a:focus span:after,.customName a:hover span:after{content:" Add name"}
+.nameButton{max-width:min(100%,190px);padding:6px 3px;min-height:36px;gap:4px;font-weight:450;text-align:left;white-space:normal}
+.nameButton span{overflow-wrap:anywhere}
+.named{font-weight:600;color:var(--mint)}
+.nameButton.named svg{opacity:.7}
+.nameButton:hover,.nameButton:focus-visible{color:var(--ice)}
+.nameEditor{display:grid;gap:5px;width:190px;max-width:100%}
+.nameEditor input{width:100%;font-size:16px;padding:7px}
+.nameEditor div{display:flex;gap:4px}
+.nameEditor button{flex:1;max-width:50px;min-height:36px;padding:5px}
+@media(pointer:coarse){.nameButton,.nameEditor button{min-height:44px}}
 .clearInventory{margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}
 #inventoryReset p+p{margin-top:14px}
 #inventoryReset .danger{border-color:#924c58;background:#462737}
@@ -455,6 +460,7 @@ dialog:has(#largePicture){width:min(96vw,1240px)}
 .clientTable .clientName{white-space:normal;overflow-wrap:anywhere;min-width:124px;max-width:195px}
 .clientTable .clientName small.online{color:var(--mint)}
 .macEntry{display:inline-flex;align-items:center;gap:4px}
+.clientMac .macVendor{max-width:182px;white-space:normal;overflow-wrap:anywhere;line-height:1.4}
 .macValue{user-select:all;-webkit-user-select:all;white-space:nowrap;color:var(--text);font-size:12px}
 .macEntry button{padding:5px;color:var(--ice)}
 .macEntry svg{width:16px;height:16px}

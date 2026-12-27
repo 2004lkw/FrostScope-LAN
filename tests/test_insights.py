@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from frostscope import network_history, pihole, store, unifi
+from frostscope import network_history, oui, pihole, store, unifi
 from frostscope import unifi_api as api
 from frostscope.app import create
 
@@ -48,6 +48,52 @@ class Inventory(unittest.TestCase):
         )
         self.assertEqual(r.status_code, 200, r.json)
         return r.json
+
+    def test_offline_prefix_lookup(self):
+        self.assertGreater(len(oui.assignments()), 50000)
+        for mac, prefix, owner in [
+            ("b8-27-eb-00-00-01", "B827EB", "Raspberry Pi"),
+            ("0055DA000001", "0055DA0", "Shinko Technos"),
+            ("00:1b:c5:00:00:01", "001BC5000", "Converging Systems"),
+            ("00:50:c2:f7:1a:bc", "0050C2F71", "RF Code"),
+            ("ac:de:48:00:00:01", "ACDE48", "Private registration"),
+            ("02:00:00:00:00:01", "", "Locally assigned"),
+            ("01:00:5e:00:00:00", "", "Group address"),
+        ]:
+            vendor, matched = oui.lookup(mac)
+            self.assertEqual(matched, prefix)
+            self.assertIn(owner, vendor)
+        for value in [None, "bad", "00:00:00:00:00:00", "ffffffffffff"]:
+            self.assertEqual(oui.lookup(value), ("", ""))
+        with patch.object(oui, "assignments", return_value={"00000C": "A", "00000C0": "B"}):
+            self.assertEqual(oui.lookup("00000C000001"), ("B", "00000C0"))
+            self.assertEqual(oui.lookup("004000000001"), ("Unknown vendor", ""))
+
+    def test_vendor_per_mac_in_live_and_old_views_with_export_and_addon_privacy(self):
+        devices = [client(IP, mac="00:00:0c:00:00:01"), client(IP)]
+        with self.store.open(True) as db:
+            store.put(db, "unifi_names", {"a": "Workshop"})
+            unifi.cache(db, "a", example(*devices)[0], "", store.now())
+            db.execute("INSERT INTO runs(id,mode) VALUES(1,'full')")
+            network_history.capture(db, None, 1)
+        for view in [
+            self.c.get("/api/network").json,
+            self.c.get("/api/network/history/1").json["hosts"],
+        ]:
+            linked = next(h for h in view if h["ip"] == IP)["unifi"]["devices"]
+            owners = {d["mac"]: d["vendor"] for d in linked}
+            self.assertIn("Cisco", owners[devices[0]["mac"]])
+            self.assertEqual(owners[devices[1]["mac"]], "Locally assigned")
+        cols = ["MAC vendor", "IEEE prefix"]
+        report = dict(report="network", addresses=[IP], columns=cols)
+        csv = self.c.post("/api/export", json=report).get_data(as_text=True)
+        self.assertIn("00:00:0c:00:00:01 · Cisco", csv)
+        self.assertIn("02:00:00:00:00:01 · Locally assigned", csv)
+        self.assertIn("00000C/24", csv)
+        self.c.post("/api/settings", json=dict(unifi=False))
+        self.assertTrue(set(cols).isdisjoint(self.c.get("/api/state").json["exportFields"]["network"]))
+        self.assertEqual(self.c.post("/api/export", json=report).status_code, 400)
+        self.assertNotIn("Cisco", self.c.get("/api/network/history/1").get_data(as_text=True))
 
     def test_address_favorites(self):
         self.assertEqual(

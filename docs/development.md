@@ -22,6 +22,10 @@ node --test tests/test_client_columns.js tests/test_layout.js
 
 The [Verify workflow](../.github/workflows/verify.yml) also checks JavaScript syntax, starts the Compose stack, renders a sample page and tests a DNS merge using isolated Pi-hole containers.
 
+## Refresh the offline vendor table
+
+Download the MA-L, MA-M, MA-S and IAB CSV files from the [IEEE Registration Authority](https://standards.ieee.org/products-programs/regauth/) into `output/ieee`. Keep the filenames `oui.csv`, `mam.csv`, `oui36.csv` and `iab.csv`. Run `python tools/build_oui.py output/ieee` and review the generated `frostscope/oui_data.py` before releasing. Only prefixes and organization names are retained. The signed app includes the table and loads it on the first eligible lookup.
+
 ## Local image build
 
 Use the app tag from [portainer-offline.yaml](../portainer-offline.yaml). Set the host address as described in [Docker Compose](installation.md#docker-compose).

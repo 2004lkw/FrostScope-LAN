@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS network_history(
  run INTEGER PRIMARY KEY, ts INTEGER NOT NULL, responding INTEGER NOT NULL, data BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS network_history_time ON network_history(ts,run);
 CREATE TABLE IF NOT EXISTS host_favorites(ip TEXT PRIMARY KEY, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS host_labels(ip TEXT PRIMARY KEY, label TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS host_names(
  ip TEXT PRIMARY KEY, hostname TEXT NOT NULL, state TEXT NOT NULL, checked INTEGER NOT NULL,
  resolved INTEGER);
@@ -134,6 +135,7 @@ def clear_inventory(db):
         "host_names",
         "host_seen",
         "host_favorites",
+        "host_labels",
         "unifi_state",
         "unifi_clients",
         "unifi_dns",
@@ -142,6 +144,7 @@ def clear_inventory(db):
         "screenshots",
     ):
         db.execute(f"DELETE FROM {table}")
+    put(db, "name_revision", get(db, "name_revision", 0) + 1)
     # Keep the saved interval and allow a full interval before the next scheduled scan.
     put(db, "last_full", now())
 

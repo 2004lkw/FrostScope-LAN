@@ -36,6 +36,60 @@ class MapTests(unittest.TestCase):
     def network(self):
         return {x["ip"]: x for x in self.client.get("/api/network").json}
 
+    def test_device_name_is_independent_of_websites_and_saved_per_snapshot(self):
+        ip = "192.168.51.1"
+        revision = self.client.get("/api/state").json["nameRevision"]
+        self.post("network/name", ip=ip, label="  Storage & backup  ", previous="")
+        self.assertEqual(self.client.get("/api/state").json["nameRevision"], revision + 1)
+        h = self.network()[ip]
+        self.assertEqual(h["device_name"], "Storage & backup")
+        self.assertFalse(h["web"])
+        self.assertFalse(h.get("hostname"))
+        self.assertNotEqual(h["status"], "Responding")
+        with self.store.open(True) as db:
+            for port in (80, 81):
+                hit = dict(url=f"http://{ip}:{port}/", title="Control panel", code=200)
+                store.record(db, ip, port, hit, None, 1)
+            db.execute("INSERT INTO runs(id,mode) VALUES(1,'full')")
+            network_history.capture(db, None, 1)
+        self.post("sites/1", label="Files", previous="")
+        self.post("sites/2", label="Music", previous="")
+        self.post("network/name", ip=ip, label="=Server <new>", previous="Storage & backup")
+        self.assertCountEqual(self.network()[ip]["labels"], ["Files", "Music"])
+        view = dict(report="network", addresses=[ip], columns=["Device name", "Custom names"])
+        rows = self.post("export", **view).data.decode("utf-8-sig")
+        self.assertEqual(list(csv.reader(io.StringIO(rows)))[1][0], "'=Server <new>")
+        html = self.post("export", format="html", **view).get_data(as_text=True)
+        self.assertIn("=Server &lt;new&gt;", html)
+        self.assertIn("Storage & backup", self.post("export", run=1, **view).get_data(as_text=True))
+        self.post("network/name", ip=ip, label=" ")
+        self.assertNotIn("device_name", self.network()[ip])
+        self.assertCountEqual(self.network()[ip]["labels"], ["Files", "Music"])
+        self.post("network/name", ip=ip, label="Temporary")
+        self.post("inventory/reset", confirmation="CLEAR")
+        self.assertNotIn("device_name", self.network()[ip])
+
+    def test_name_edits_are_protected_scoped_and_checked_for_stale_writes(self):
+        ip = "192.168.51.1"
+        path = "/api/network/name"
+        self.assertEqual(
+            self.app.test_client().post(path, headers={"X-FrostScope": "1"}).status_code, 401
+        )
+        self.assertEqual(self.client.post(path, headers={"X-FrostScope": "0"}).status_code, 403)
+        for label in [None, 4, "a" * 91, "bad\nname", "bad\0name"]:
+            self.assertEqual(self.client.post(path, json=dict(ip=ip, label=label)).status_code, 400)
+        for address in ["192.168.51.8", "127.0.0.1", "bad"]:
+            self.assertEqual(self.client.post(path, json=dict(ip=address, label="A")).status_code, 400)
+        self.post("network/name", ip=ip, label="Keeper")
+        with self.store.open(True) as db:
+            store.record(db, ip, 80, dict(url=f"http://{ip}", title="Original", code=200), None, 1)
+        self.post("sites/1", label="Admin")
+        for path in [path, "/api/sites/1"]:
+            stale = self.client.post(path, json=dict(ip=ip, label="Changed", previous=""))
+            self.assertEqual(stale.status_code, 400)
+        self.assertEqual(self.network()[ip]["device_name"], "Keeper")
+        self.assertEqual(self.network()[ip]["labels"], ["Admin"])
+
     def test_states_and_export(self):
         self.assertEqual(self.app.test_client().get("/api/network").status_code, 401)
         a, b, c, d, e, f = [f"192.168.51.{i}" for i in range(6)]

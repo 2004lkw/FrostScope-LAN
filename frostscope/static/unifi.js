@@ -8,7 +8,7 @@ resetInsights();
 function insightText(h){
   const item=h.unifi;
   if(!item||!db.settings.unifi)return "";
-  return [...item.devices.flatMap(d=>[d.location,d.site,d.name,d.kind,d.mac,d.model,...(d.live&&d.wifi?[d.wifi.band,d.wifi.dbm?`${d.wifi.dbm} dBm`:"",d.wifi.bars?`${d.wifi.bars}/5`:""]:[])]),
+  return [...item.devices.flatMap(d=>[d.location,d.site,d.name,d.kind,d.mac,d.vendor,d.prefix,d.model,...(d.live&&d.wifi?[d.wifi.band,d.wifi.dbm?`${d.wifi.dbm} dBm`:"",d.wifi.bars?`${d.wifi.bars}/5`:""]:[])]),
     ...item.dns.flatMap(d=>[d.location,d.site,d.name]),...item.warnings].join(" ");
 }
 function unifiNames(h){
@@ -35,10 +35,15 @@ function wifiSignal(d){
     <span>${esc(band||"Band unavailable")}</span>
     ${measured?`<span>${dbm} dBm</span>`:""}</div>`;
 }
-function macEntry(mac){
-  if(!mac)return "—";
-  return `<div class="macEntry"><span class="mono macValue">${esc(mac)}</span>
-    ${btn("copy-mac","Copy MAC address "+mac,"copy","only quiet")}</div>`;
+function prefixInfo(d){
+  if(!d.prefix)return d.vendor==="Locally assigned"?"This address may be randomized.":"";
+  return d.prefix.length===6?"OUI "+d.prefix.match(/../g).join(":"):`IEEE prefix ${d.prefix}/${4*d.prefix.length}`;
+}
+function macEntry(d){
+  if(!d?.mac)return "—";
+  const vendor=d.vendor?`<small class="macVendor" title="${esc(prefixInfo(d))}">${esc(d.vendor)}</small>`:"";
+  return `<div class="macEntry"><span class="mono macValue">${esc(d.mac)}</span>
+    ${btn("copy-mac","Copy MAC address "+d.mac,"copy","only quiet")}</div>${vendor}`;
 }
 async function copyMac(button){
   const value=button.parentElement.querySelector(".macValue");
@@ -83,7 +88,7 @@ function clientCells(h,d,first){
   const missing=radio?'<small>Unavailable</small>':"—";
   const warning=first&&h.unifi?.warnings?.length;
   return `<td class="clientName${!d&&!dns&&!warning?" noClient":""}">${info}${warning?'<small class="missing">Check mapping</small>':""}</td>
-    <td class="clientMac" data-label="MAC address">${macEntry(d?.mac)}</td>
+    <td class="clientMac" data-label="MAC address">${macEntry(d)}</td>
     <td class="clientSignal" data-label="Signal" title="${radio?.title||""}">${radio?.meter||missing}</td>
     <td class="clientBand" data-label="Band">${radio?.band?esc(radio.band):missing}</td>`;
 }
@@ -107,6 +112,7 @@ function insightDetails(h){
     ${u.devices.map(d=>`<div class="event"><div><b>${esc(d.name||d.kind)}</b>
       <small>${esc([d.location,d.site,d.kind].join(" · "))}</small>
       <small>${esc([d.mac,d.model,d.firmware].filter(Boolean).join(" · "))}</small>
+      ${d.vendor?`<small>${esc([d.vendor,prefixInfo(d)].filter(Boolean).join(" · "))}</small>`:""}
       ${wifiSignal(d)}
       ${d.connected?`<small>Session started ${esc(d.connected)}</small>`:""}</div>
       <div>${d.live?"Connected":"Last known"}<small>${esc(date(d.last))}</small></div></div>`).join("")}
@@ -143,7 +149,7 @@ async function insightsView(){
     <label class="row"><input type="checkbox" id="consoleAuto" ${info.automatic?"checked":""} ${busy?"disabled":""}>Refresh every 15 minutes</label></div>
     <div class="cards consoleCards">${consoles.map(c=>controllerCard(c,busy)).join("")}</div>
     <div class="section"><h2>In-scope addresses</h2>${btn("export-network","Export","download")}</div>
-    <div class="toolbar"><div class="search">${icon("search")}<input id="insightSearch" type="search" aria-label="Search UniFi" placeholder="IP, name, MAC, model or band" value="${esc(ui.term)}"></div>
+    <div class="toolbar"><div class="search">${icon("search")}<input id="insightSearch" type="search" aria-label="Search UniFi" placeholder="IP, name, MAC, vendor, model or band" value="${esc(ui.term)}"></div>
       <select id="insightConsole" aria-label="Location">${opt("all","All consoles",ui.location)}${consoles.map(c=>opt(c.id,c.name,ui.location)).join("")}</select>
       <select id="insightStatus" aria-label="Reported status">${Object.entries({all:"All records",live:"Connected",wifi:"Wi-Fi clients",weak:"Wi-Fi · 1–2 bars",cached:"Previously seen",dns:"DNS only",warning:"Check mapping"}).map(([k,v])=>opt(k,v,ui.status)).join("")}</select></div>
     <div id="insightRows">${insightRows()}</div>
@@ -161,7 +167,7 @@ function insightSelection(){
     if(!devices.length&&!dns.length)continue;
     const live=devices.some(d=>d.live);
     const row={...h,unifi:{...h.unifi,devices,dns,live}};
-    if(![row.ip,insightText(row)].join(" ").toLowerCase().includes(ui.term.toLowerCase().trim()))continue;
+    if(![row.ip,row.device_name,insightText(row)].join(" ").toLowerCase().includes(ui.term.toLowerCase().trim()))continue;
     if(ui.status==="wifi"&&!devices.some(d=>d.live&&d.kind==="Wireless"))continue;
     if(ui.status==="weak"&&!devices.some(d=>d.live&&d.wifi?.bars<=2))continue;
     if(ui.status==="live"&&!live||ui.status==="cached"&&(live||!devices.length)||
@@ -176,7 +182,7 @@ function insightRows(){
   return `<div class="tablebox"><table class="clientTable"><thead><tr><th>Address · ${num(items.length)}</th>
     ${clientHeaders("Device & location")}<th>UniFi DNS</th><th>FrostScope</th></tr></thead>
     ${items.slice(0,ui.limit).map(h=>addressRows(h,
-      [`<div class="row deviceIp">${deviceStar(h.ip)}${btn("network-host",h.ip,null,"mono quiet ipLink",h.ip)}</div>`],
+      [`<div class="row deviceIp">${deviceStar(h.ip)}${btn("network-host",h.ip,null,"mono quiet ipLink",h.ip)}</div>${deviceName(h)}`],
       [unifiNames(h)||"—",esc(h.status)])).join("")}</table></div>
     ${items.length>ui.limit?btn("unifi-more","Show more","plus"):""}`;
 }

@@ -1,3 +1,3 @@
-"""FrostScope home network directory."""
+"""FrostScope network directory."""
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"

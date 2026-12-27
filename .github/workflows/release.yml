@@ -43,18 +43,29 @@ jobs:
             docker run --rm --platform "linux/$arch" "$img" python -c 'import secrets; from frostscope.app import create; assert create(password=secrets.token_urlsafe()).test_client().get("/").status_code==200'
           done
           docker buildx build --platform linux/amd64,linux/arm64 -t "$img" --push .
-      - name: Publish the isolated screenshot browser
+      - name: Package the isolated screenshot browser
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./browser/package.json').version")"
           image="ghcr.io/2004lkw/frostscope-lan:browser-$version"
           grep -Fq "$image" compose-browser.yaml
           grep -Fq "$image" portainer-browser.yaml
-          for arch in amd64 arm64; do
-            docker buildx build --platform "linux/$arch" -t "$image" --output "type=docker,dest=FrostScope-browser-$arch.tar" browser
-            gzip -1 "FrostScope-browser-$arch.tar"
-          done
-          docker buildx build --platform linux/amd64,linux/arm64 -t "$image" --push browser
+          if [[ "$GITHUB_REF_NAME" == "v$version" ]]; then
+            for arch in amd64 arm64; do
+              docker buildx build --platform "linux/$arch" -t "$image" --output "type=docker,dest=FrostScope-browser-$arch.tar" browser
+              gzip -1 "FrostScope-browser-$arch.tar"
+            done
+            docker buildx build --platform linux/amd64,linux/arm64 -t "$image" --push browser
+          else
+            # App-only releases keep the published browser image and offline archives identical.
+            gh release download "v$version" --pattern SHA256SUMS --pattern 'FrostScope-browser-*.tar.gz'
+            for arch in amd64 arm64; do
+              file="FrostScope-browser-$arch.tar.gz"
+              grep -F "  $file" SHA256SUMS | sha256sum -c -
+            done
+          fi
           sha256sum *.tar.gz *.fsu compose.yaml portainer-offline.yaml compose-browser.yaml portainer-browser.yaml > SHA256SUMS
       - name: Publish release files
         env:

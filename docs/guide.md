@@ -27,7 +27,7 @@ Open **Settings → Schedule**. Disable **Automatic scans** for manual operation
 
 ## Websites and all-time history
 
-**Websites** lists detected pages. Select the custom name or dash to label a site while keeping its detected title. Use **Named** and **Needs a name** to filter the list. The information button opens the timeline, notes, [preview](installation.md#website-screenshots) and individual check. Site links open in new tabs.
+**Websites** lists detected pages. In the list, select **Add name** or an existing name to edit it in place. Save with the checkmark or Enter. Escape cancels. The detected title stays visible. Use **Named** and **Needs a name** to filter the list. The information button opens the timeline, notes, [preview](installation.md#website-screenshots) and individual check. Site links open in new tabs.
 
 **Online** means the site sent a web response, including a redirect, error or sign-in challenge. Use **Pages & sign-ins** to narrow the list. A failed check marks a site **Missed**. Two consecutive misses mark it **Offline** by default. **All-time seen** retains offline and excluded sites. Checks of other sites do not count as misses.
 
@@ -41,7 +41,9 @@ The panel icon at the top left hides or shows the sidebar across the dashboard. 
 
 **Full network** groups results by IP. Select a subnet or all networks, then search for a name, IP, service or port. Choose **All addresses** to see every IP in scope or **DNS without response** to review named addresses with no current positive check. Select an IP for details.
 
-On tablets, device details wrap into labeled rows. With UniFi Insights enabled, the MAC address, copy button, signal and band stay together for each client.
+In **Custom name**, select **Add name** or the current device name. Save an empty field to clear it. The name follows the IP, even if DHCP later assigns that IP to another device. Website labels appear underneath and remain independent. You can also edit the device name in the map details or UniFi Insights. Saved scans are read-only.
+
+On tablets, device details wrap into labeled rows. With UniFi Insights enabled, the MAC address, registered vendor, copy button, signal and band stay together for each client. Search by vendor or select an IP to see its [IEEE prefix](unifi-insights.md#mac-vendors).
 
 **Network map** shows a 16 × 16 grid for each /24. Toggle **Web**, **Services**, **Ping** and **DNS** to compare results. Split colors mark multiple responses. A violet outline indicates a DNS name. The longest consecutive stretch without a response appears below the grid.
 

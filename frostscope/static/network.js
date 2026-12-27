@@ -15,8 +15,8 @@ function pingLabel(h) {
 }
 
 function addressLabel(h) {
-  if (h.excluded) return h.ip + " · Excluded";
-  return [h.ip,insightText(h),...(h.labels||[]),h.hostname,...(h.dns_aliases||[]),pingLabel(h),h.web.length ? "Web " + h.web.map(w=>w.port).join(", ") : "",
+  if (h.excluded) return [h.ip,h.device_name,"Excluded"].filter(Boolean).join(" · ");
+  return [h.ip,h.device_name,insightText(h),...(h.labels||[]),h.hostname,...(h.dns_aliases||[]),pingLabel(h),h.web.length ? "Web " + h.web.map(w=>w.port).join(", ") : "",
     ...h.services.map(s=>s.name+" "+s.port)].filter(Boolean).join(" · ");
 }
 
@@ -163,8 +163,8 @@ function networkDetails(ip) {
   const h=hosts.get(ip);
   if (!h) return;
   const web=h.web.map(siteAt).filter(Boolean);
-  const names=h.labels||[];
-  showDialog(ip, `<div class="hostDetail"><div class="row wrap">${deviceStar(ip)}${names.length?`<p>${esc([...new Set(names)].join(" · "))}</p>`:""}</div>
+  const names=(h.labels||[]).filter(label=>label!==h.device_name);
+  showDialog(ip, `<div class="hostDetail"><div class="row wrap">${deviceStar(ip)}${deviceName(h)}${names.length?`<p>${esc(names.join(" · "))}</p>`:""}</div>
     <div class="row wrap"><span class="pill ${h.status==="Responding"?"online":""}">${h.status}</span>
     ${h.excluded?"":esc(pingLabel(h))}</div>
     ${h.last_seen?`<small>First seen ${esc(date(h.first_seen))} · Last seen ${esc(date(h.last_seen))}</small>`:""}

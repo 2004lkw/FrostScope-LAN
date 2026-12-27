@@ -5,6 +5,7 @@ const num=v=>Number(v).toLocaleString();
 const date=v=>v?new Date(v*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Never";
 const age=v=>{let d=Math.max(0,Date.now()/1000-v);return !v?"Never":d<60?"Just now":d<3600?Math.floor(d/60)+" min ago":d<86400?Math.floor(d/3600)+" hr ago":Math.floor(d/86400)+" days ago"};
 const paths={
+ pencil:"M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4",
  copy:"M9 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2ZM16 5V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2",
  unifi:"M3 8q9-8 18 0M6 12q6-6 12 0M9 16q3-3 6 0M11 20h2",
  eye:"M2 12q10-16 20 0Q12 28 2 12ZM8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0",
@@ -154,7 +155,10 @@ mobileMenu.addEventListener("change",()=>{
   if(!mobileMenu.matches)setMenu(false,true);
 });
 document.addEventListener("keydown",e=>{
-  if(e.key!=="Escape"||$("#modal").open)return;
+  if(e.key!=="Escape")return;
+  const editor=e.target?.closest?.(".nameEditor");
+  if(editor){e.preventDefault();if(!asking)cancelName(editor);return}
+  if($("#modal").open)return;
   if(menuOpen()){e.preventDefault();setMenu(false,true)}
   else if(networkFocused()&&!e.defaultPrevented){
     e.preventDefault();setNetworkFocus(false);
@@ -282,7 +286,7 @@ function results(){
     layout==="tiles"?`<div class="cards">${visible.map(s=>card(s)).join("")}</div>`:
     `<div class="tablebox"><table><thead><tr><th>Website</th><th>Custom name</th><th>Address</th><th>State</th><th>HTTP</th><th>Last seen</th><th></th></tr></thead><tbody>${visible.map(s=>`<tr data-anchor="site-${s.id}">
     <td><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}<small>${esc(s.category||(isRedirect(s)&&!s.landing?"Destination unverified":s.landing_mime||s.mime)||s.url.split(":")[0].toUpperCase())}</small></div></div></td>
-    <td class="customName"><a href="#site/${s.id}" title="Edit custom name" aria-label="Edit custom name for ${esc(nameOf(s))}">${s.label?esc(s.label):'<span>—</span>'}</a></td>
+    <td class="customName">${nameControl("website",s.id,s.label,s.ip+":"+s.port)}</td>
     <td class="mono destination" title="${esc(addressOf(s))}">${endpoint(s,addressOf(s))}${reverseLabel(s)}</td><td>${badge(s)}</td><td><code>${statusOf(s)}</code></td>
     <td title="${esc(date(s.last))}">${age(s.last)}</td><td>${controls(s)}</td></tr>`).join("")}</tbody></table></div>`;
 }
@@ -471,7 +475,7 @@ for(const type of ["touchstart","touchend","touchcancel"]){
 }
 document.addEventListener("scroll",noteMotion,{capture:true,passive:true});
 function livePaused(){
-  return touching||Date.now()<movingUntil||menuOpen()||$("#modal").open||asking||dragged||
+  return touching||Date.now()<movingUntil||menuOpen()||$("#modal").open||asking||dragged||$("#page .nameEditor")||
     document.activeElement.closest?.(".toolbar, .mapToolbar :focus-visible")||!$("#tip").hidden;
 }
 
@@ -569,6 +573,8 @@ async function action(b){
   const op=b.dataset.do,id=b.dataset.id,s=find(id);
   if(op.startsWith("shot-"))return shotAction(op,id);
   if(op.startsWith("dns-"))return dnsAction(op,id);
+  if(op==="edit-name"&&!asking)return editName(b);
+  if(op==="cancel-name"&&!asking)return cancelName(b.form);
   if(op==="copy-mac")return copyMac(b);
   if(op.startsWith("unifi-"))return insightsAction(op,id);
   if(op.startsWith("devices-"))return deviceAction(op,id);
@@ -687,6 +693,7 @@ document.addEventListener("submit",async e=>{
       if(fresh)await go(db.settings.homepage?"home":"sites");
       notice("Settings saved");
     }else if(f.id==="targeted")await start(data);
+    else if(f.matches(".nameEditor"))await saveName(f,data.label.trim());
     else if(f.id==="edit"){await api("sites/"+f.dataset.key,data);await reload();notice("Site details saved")}
     else if(f.id==="export")await downloadReport(f,data);
   }catch(err){if(f.id==="login")$("#loginError").textContent=err.message;else problem(err)}
@@ -727,12 +734,13 @@ setInterval(async()=>{
     lastPoll=Date.now();
     const old=db,past=snapshot;await refresh();
     const insightsChanged=old.settings.unifi!==db.settings.unifi||old.unifiRevision!==db.unifiRevision;
-    const inventoryChanged=insightsChanged||old.deviceFavorites.join()!==db.deviceFavorites.join()||old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||
+    const namesChanged=old.nameRevision!==db.nameRevision;
+    const inventoryChanged=insightsChanged||namesChanged||old.deviceFavorites.join()!==db.deviceFavorites.join()||old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||
       old.settings.pihole!==db.settings.pihole||old.settings.reverse_dns!==db.settings.reverse_dns||
       (old.pluginBusy&&!db.pluginBusy)||past!==snapshot;
     const resultsChanged=inventoryChanged&&["home","sites","devices","network","history","activity","runs","services"].includes(page);
     const dnsChanged=page==="dns"&&(!db.settings.pihole||insightsChanged||old.active&&!db.active||old.runs[0]?.id!==db.runs[0]?.id||old.pluginBusy||db.pluginBusy||$("#dnsServers")?.ariaBusy==="true");
-    const refreshInsights=page==="unifi"&&(insightsChanged||db.unifiBusy||old.unifiBusy||insightsUI.info?.busy);
+    const refreshInsights=page==="unifi"&&(insightsChanged||namesChanged||db.unifiBusy||old.unifiBusy||insightsUI.info?.busy);
     if(resultsChanged||dnsChanged||refreshInsights)deferredPage=true;
     await drawLiveResults();
     sidebar();

@@ -18,7 +18,7 @@ function dashboard(devices = []) {
     hosts:new Map([[ip, host]]), db:{settings:{unifi:true}, deviceFavorites:[]},
     $:id=>nodes[id], document:{addEventListener(){}}, navigator:{},
     esc:x=>String(x??""), date:String, age:String, num:String, pingLabel:()=>"OK",
-    btn:(op,label)=>`<button data-do="${op}">${label}</button>`,
+    icon:()=>"", btn:(op,label)=>`<button data-do="${op}">${label}</button>`,
     notice:text=>{ app.message=text; }
   });
   for (const file of ["unifi.js", "devices.js"]) {
@@ -63,6 +63,41 @@ test("wired and cached addresses stay copyable without old wireless readings", (
   const missing = dashboard([{...wireless, mac:"", wifi:null}]).fullNetwork();
   assert.doesNotMatch(missing, /copy-mac|wifiLevel/);
   assert.match(missing, /Unavailable/);
+});
+
+test("vendors stay next to the correct MAC and are searchable in either table", () => {
+  const clients = [{...wireless, vendor:"Locally assigned", prefix:""},
+    {...wireless, mac:"b8:27:eb:00:00:02", vendor:"Raspberry Pi Foundation", prefix:"B827EB"}];
+  const app = dashboard(clients);
+  for (const html of [app.fullNetwork(), app.insightRows()]) {
+    const cells = [...html.matchAll(/<td class="clientMac"[^>]*>([\s\S]+?)<\/td>/g)].map(m=>m[1]);
+    assert.equal(cells.length, 2);
+    assert.match(cells[0], /Locally assigned/);
+    assert.doesNotMatch(cells[0], /Raspberry|OUI/);
+    assert.match(cells[1], /title="OUI B8:27:EB">Raspberry Pi Foundation/);
+  }
+  for(const term of ["raspberry","b827eb","unrelated"]) {
+    vm.runInContext(`deviceFilter.term=insightsUI.term=${JSON.stringify(term)}`,app);
+    assert.equal(app.filteredDevices().length,term==="unrelated"?0:1);
+    assert.equal(app.insightSelection().length,term==="unrelated"?0:1);
+  }
+});
+
+test("a custom device name is independent of website names and history stays read-only", () => {
+  const app = dashboard();
+  const h=app.hosts.values().next().value;
+  delete h.unifi;
+  app.db.settings.unifi=false;
+  h.status="Unknown";
+  h.device_name="Desk";
+  assert.match(app.fullNetwork(),/Edit device name for 192.0.2.1 · Desk/);
+  h.labels=["Page one","Page two"];
+  assert.match(app.fullNetwork(),/Website names">Page one · Page two/);
+  vm.runInContext('deviceFilter.term="desk"',app);
+  assert.equal(app.filteredDevices().length,1);
+  vm.runInContext("snapshot={}",app);
+  assert.match(app.fullNetwork(),/>Desk<\/b>/);
+  assert.doesNotMatch(app.fullNetwork(),/edit-name/);
 });
 
 test("no client leaves placeholders, disabling the add-on removes all four columns", () => {

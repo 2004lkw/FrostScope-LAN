@@ -132,6 +132,9 @@ def network(db):
         else:
             h["status"] = "Unknown"
     add_names(db, hosts.values(), cfg)
+    for ip, label in db.execute("SELECT ip,label FROM host_labels"):
+        if ip in hosts:
+            hosts[ip]["device_name"] = label
     for r in db.execute(
         """SELECT ip, min(first) AS first, max(last) AS last FROM (
         SELECT ip,first,last FROM sites UNION ALL SELECT ip,first,last FROM host_seen

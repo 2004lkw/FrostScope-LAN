@@ -9,7 +9,7 @@ const servicesOn=()=>snapshot?snapshot.services:db.settings.services;
 const reverseLabel=h=>h.hostname?`<small class="dnsName" title="Last resolved ${esc(date(h.named_at))}">${esc(h.hostname)}${h.name_state==="resolved"?"":" · cached"}</small>`:"";
 const siteAt=w=>snapshot?w:find(w.id);
 const webAt=(s,text)=>snapshot?`<a class="external" href="${esc(s.landing||s.url)}" target="_blank" rel="noopener noreferrer">${esc(text)}${icon("open",14)}</a>`:endpoint(s,text);
-const knownHost=h=>h.unifi || isPinned(h.ip) || h.status==="Responding" || h.last_seen || h.hostname || h.dns_aliases?.length || h.labels?.length;
+const knownHost=h=>h.device_name || h.unifi || isPinned(h.ip) || h.status==="Responding" || h.last_seen || h.hostname || h.dns_aliases?.length || h.labels?.length;
 const hasDns=h=>!!(h.hostname || h.dns_aliases?.length || h.unifi?.dns.length);
 const dnsOnly=h=>h.status!=="Responding" && hasDns(h);
 const runPings=r=>!r.pings?"—":r.pings===r.ping_errors?"Unavailable":
@@ -84,9 +84,60 @@ function deviceStar(ip){
   return snapshot?"":btn("devices-pin",(isPinned(ip)?"Remove favorite device ":"Favorite device ")+ip,
     "star","only quiet "+(isPinned(ip)?"gold":""),ip);
 }
+function nameControl(kind,id,value="",address=id){
+  const title=esc(`${value?"Edit":"Add"} ${kind} name for ${address}${value?" · "+value:""}`);
+  return `<button type="button" class="quiet nameButton${value?" named":""}" data-do="edit-name"
+    data-kind="${kind}" data-id="${esc(id)}" data-value="${esc(value)}" title="${title}" aria-label="${title}">
+    ${icon(value?"pencil":"plus",14)}<span>${esc(value||"Add name")}</span></button>`;
+}
+function deviceName(h){
+  return snapshot?(h.device_name?`<b class="named">${esc(h.device_name)}</b>`:""):
+    nameControl("device",h.ip,h.device_name);
+}
+function editName(button){
+  const open=button.closest("#page,#modal").querySelector(".nameEditor");
+  if(open){
+    if(open.elements.label.value!==open.previousElementSibling.dataset.value){
+      open.elements.label.focus();
+      return notice("Save or cancel the name you’re editing first.");
+    }
+    cancelName(open,false);
+  }
+  button.hidden=true;
+  button.insertAdjacentHTML("afterend",`<form class="nameEditor">
+    <input type="text" name="label" aria-label="${esc(button.title)}" placeholder="Custom name"
+      autocomplete="off" maxlength="90" enterkeyhint="done">
+    <div><button type="submit" class="primary only" title="Save name" aria-label="Save name">${icon("check")}</button>
+    ${btn("cancel-name","Cancel edit","close","only quiet")}</div></form>`);
+  const input=button.nextElementSibling.elements.label;
+  input.value=button.dataset.value;
+  input.focus();
+  input.select();
+}
+function cancelName(form,focus=true){
+  const button=form.previousElementSibling;
+  form.remove();
+  button.hidden=false;
+  if(focus)button.focus({preventScroll:true});
+}
+async function saveName(form,label){
+  const {kind,id,value:previous}=form.previousElementSibling.dataset;
+  const details=form.closest("#modal");
+  if(label===previous)return cancelName(form);
+  const device=kind==="device";
+  await api(device?"network/name":"sites/"+id,{label,previous,...(device?{ip:id}:{})});
+  if(!form.isConnected)return;
+  const restore=rememberPosition();
+  await reload();
+  restore();
+  if(details?.open)networkDetails(id);
+  const root=details||$("#page");
+  root.querySelector(`.nameButton[data-kind="${kind}"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
+  notice(label?"Name saved":"Name removed");
+}
 function deviceCard(ip){
   const h=hosts.get(ip);
-  const title=h?.labels?.[0]||h?.hostname||h?.dns_aliases?.[0]||h?.unifi?.dns[0]?.name||h?.unifi?.devices[0]?.name||ip;
+  const title=h?.device_name||h?.labels?.[0]||h?.hostname||h?.dns_aliases?.[0]||h?.unifi?.dns[0]?.name||h?.unifi?.devices[0]?.name||ip;
   return `<article class="card" data-anchor="device-${ip}"><div class="section">
     <div class="crop">${h?btn("network-host",title,null,"quiet ipLink",ip):esc(ip)}
     <small>${title===ip?"":ip+" · "}${esc(h?.status||"Outside scope")}</small></div>
@@ -131,7 +182,7 @@ function filteredDevices(){
     historical:h=>h.last_seen && h.status!=="Responding",silent:h=>h.status==="No response",
     unknown:h=>h.status==="Unknown",excluded:h=>h.excluded,all:()=>true};
   return selectedDevices().filter(test[status]).filter(h=>!term || [
-    h.ip,h.hostname,insightText(h),...(h.labels||[]),...(h.categories||[]),...(h.dns_aliases||[]),
+    h.ip,h.device_name,h.hostname,insightText(h),...(h.labels||[]),...(h.categories||[]),...(h.dns_aliases||[]),
     ...h.web.flatMap(w=>[w.port,siteAt(w)?.title]),...h.services.flatMap(s=>[s.port,s.name])
   ].join(" ").toLowerCase().includes(term.toLowerCase().trim()));
 }
@@ -149,9 +200,10 @@ function deviceRows(){
       ${matched.slice(0,deviceFilter.limit).map(h=>{
         const web=h.web.map(siteAt).filter(Boolean);
         const local=(h.dns_aliases||[]).filter(n=>n!==h.hostname);
+        const labels=(h.labels||[]).filter(label=>label!==h.device_name);
         return addressRows(h,[
           `<div class="row deviceIp">${deviceStar(h.ip)}${btn("network-host",h.ip,null,"mono quiet ipLink",h.ip)}</div>`,
-          `<b>${esc(h.labels?.join(" · ")||"—")}</b><small>${esc(h.categories?.join(" · "))}</small>`,
+          `${deviceName(h)||(labels.length?"":"—")}${labels.length?`<small title="Website names">${esc(labels.join(" · "))}</small>`:""}<small>${esc(h.categories?.join(" · "))}</small>`,
           `${reverseLabel(h)}${local.length?`<small title="Saved Pi-hole records">${esc(local.join(" · "))}</small>`:""}${unifiNames(h)}${!hasDns(h)?"—":""}`
         ],[
           `<span class="pill ${h.status==="Responding"?"online":""}"><i></i>${esc(h.status)}</span>`,
@@ -179,7 +231,7 @@ async function devicesView(){
     `<section class="panel hostMetrics">${counts.map(([label,value])=>`<div><small>${label}</small><b>${num(value)}</b></div>`).join("")}</section>
     ${pingWarning(inScope)}
     <div class="toolbar"><div class="search">${icon("search")}<input id="deviceSearch" type="search" aria-label="Search devices"
-        placeholder="${db.settings.unifi?"IP, name, MAC, band, service or port":"Search IP, name, service or port"}" value="${esc(deviceFilter.term)}"></div>
+        placeholder="${db.settings.unifi?"IP, name, MAC, vendor, band, service or port":"Search IP, name, service or port"}" value="${esc(deviceFilter.term)}"></div>
       <select id="deviceNet" aria-label="Subnet">${subnetOptions(deviceFilter.subnet,networkNets)}</select>
       <select id="deviceStatus" aria-label="Device status">${Object.entries(choices).map(([k,v])=>opt(k,v,deviceFilter.status)).join("")}</select></div>
       <div class="section"><h2>Devices <small id="deviceCount"></small></h2>

@@ -177,6 +177,7 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/scan", json={}).status_code, 503)
         self.releases.load(NEXT, self.root / "extracted")
         self.assertTrue((self.root / "extracted/frostscope/static/app.js").exists())
+        self.assertTrue((self.root / "extracted/frostscope/oui_data.py").exists())
         self.assertEqual(self.releases.bundle(NEXT).read_bytes(), self.blob)
         with self.updates.store.open() as db:
             self.assertTrue(get(db, "auto_update"))

@@ -18,7 +18,7 @@ There is no fixed console limit. FrostScope refreshes up to three consoles at a 
 
 ## Find a client
 
-Search by name, location, model, MAC address or band. **Wi-Fi clients** shows wireless devices. **Wi-Fi · 1–2 bars** narrows the list to weak signals. An orange dot on the network map marks a connected UniFi device. The normal scan status remains independent.
+Search by name, location, model, MAC address, vendor or band. **Wi-Fi clients** shows wireless devices. **Wi-Fi · 1–2 bars** narrows the list to weak signals. An orange dot on the network map marks a connected UniFi device. The normal scan status remains independent.
 
 **Full network** and **UniFi Insights** show three separate columns. Multiple connected clients at the same IP each get their own row.
 
@@ -29,6 +29,12 @@ Search by name, location, model, MAC address or band. **Wi-Fi clients** shows wi
 | Band | View the reported 2.4, 5 or 6 GHz connection. |
 
 You can include these fields in CSV or HTML exports and review previous readings in [30-day history](guide.md#30-day-history).
+
+### MAC vendors
+
+The name under each MAC comes from the bundled [IEEE public listings](https://standards.ieee.org/products-programs/regauth/). Select the IP to see the organizationally unique identifier (OUI) or a more specific 28-bit or 36-bit prefix. FrostScope uses the longest match, including for previously saved scans. It never sends MAC addresses to a lookup service.
+
+The registered company may have made the network adapter rather than the device. **Locally assigned** can indicate a randomized address. **Private registration** means the registry withholds the name. **Unknown vendor** means the bundled list had no match.
 
 ### Signal scale
 

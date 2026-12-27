@@ -155,6 +155,24 @@ test("a final result during a swipe waits for momentum and is drawn once before 
   assert.deepEqual(draws,[[true,true]]);
 });
 
+test("an open name editor defers live updates and Escape cancels without leaving focus view",async()=>{
+  const {app,classes,events,elements}=dashboard();
+  await app.deviceAction("devices-focus");
+  const button={hidden:true,focus(){this.focused=true;}};
+  const form={previousElementSibling:button,remove(){delete elements["#page .nameEditor"];}};
+  elements["#page .nameEditor"]=form;
+  let draws=0;
+  app.render=async()=>{draws++;};
+  vm.runInContext('page="devices";deferredPage=true',app);
+  await app.drawLiveResults();
+  assert.equal(draws,0);
+  events.keydown({key:"Escape",target:{closest:()=>form},preventDefault(){}});
+  assert.ok(classes.has("networkFocus"));
+  assert.ok(button.focused&&!button.hidden);
+  await app.drawLiveResults();
+  assert.equal(draws,1);
+});
+
 test("updating a subnet keeps the same button, keyboard tab stop and address hint",()=>{
   const {app,elements}=dashboard();
   const net="192.0.2", ip=net+".8";

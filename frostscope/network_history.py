@@ -3,13 +3,13 @@
 import json
 import zlib
 
-from . import dns_records, reachability, unifi
+from . import dns_records, oui, reachability, unifi
 from .store import get, now, rows, settings
 
 RETENTION = 30 * 86400
 
 
-def current(db, plugin):
+def current(db, plugin, *, for_snapshot=False):
     hosts = reachability.network(db)
     if plugin and settings(db)["pihole"]:
         try:
@@ -22,6 +22,10 @@ def current(db, plugin):
                 h["dns_aliases"] = cached[h["ip"]]
     if settings(db)["unifi"]:
         unifi.enrich(db, hosts)
+        if not for_snapshot:
+            for host in hosts:
+                if "unifi" in host:
+                    oui.annotate(host["unifi"]["devices"])
     return hosts
 
 
@@ -30,7 +34,8 @@ def prune(db):
 
 
 def capture(db, plugin, run):
-    hosts = current(db, plugin)
+    # Derive vendors at read time, including for scans saved before OUI lookup.
+    hosts = current(db, plugin, for_snapshot=True)
     entries = {
         s["id"]: dict(s)
         for s in db.execute(
@@ -85,8 +90,10 @@ def read(db, run):
             item = host["unifi"]
             if any(r["id"] not in names for r in item["devices"] + item["dns"]):
                 host.pop("unifi")
-            elif not cfg["pihole"]:
-                item["warnings"] = []
+            else:
+                oui.annotate(item["devices"])
+                if not cfg["pihole"]:
+                    item["warnings"] = []
         if not cfg["pihole"]:
             host.pop("dns_aliases", None)
         if not cfg["reverse_dns"]:
