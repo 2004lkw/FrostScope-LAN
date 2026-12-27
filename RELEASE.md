@@ -7,5 +7,5 @@ Redirects stay on the same IP and use permitted web ports. Blocked redirects, lo
 ## Upgrade
 
 1. Select **Settings → Updates → Check for updates → Update now** and reload the dashboard.
-2. For redirect support, also [update the screenshot service](https://github.com/2004lkw/FrostScope-LAN/blob/v0.9.0/docs/installation.md#automatic-chromium-captures) to `ghcr.io/2004lkw/frostscope-lan:browser-0.9.0` in Portainer. Keep the dashboard image, ports and volumes unchanged.
+2. For redirect support, also [update the screenshot service](https://github.com/2004lkw/FrostScope-LAN/blob/v0.9.0/docs/installation.md#automatic-chromium-captures) to `ghcr.io/2004lkw/frostscope-lan:browser-0.9.0` in Portainer. Hosts without registry access can [load the image directly from GitHub](https://github.com/2004lkw/FrostScope-LAN/blob/v0.9.0/docs/installation.md#load-the-screenshot-service-from-github). Keep the dashboard image, ports and volumes unchanged.
 3. Check **Settings → Workspace** for **Screenshot service · v0.9.0**. Open a preview to refresh an older capture or select **Refresh screenshot** to request a new one.

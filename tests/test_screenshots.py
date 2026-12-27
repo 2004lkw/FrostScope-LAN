@@ -224,6 +224,22 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(self.c.get(IMAGE).data, self.render.return_value)
             self.assertIs(self.render.call_args.args[-1], trust)
 
+    def test_http_page_redirecting_to_https_can_retry_immediately_after_trust_change(self):
+        self.images.navigation = True
+        self.render.side_effect = screenshots.CaptureError("Certificate verification failed.")
+        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        with self.images.lock:
+            self.assertIn("Certificate", self.c.get(PREVIEW).json["error"])
+        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.render.side_effect = None
+        self.assertEqual(
+            self.c.post("/api/settings", json={"screenshot_auto_trust": True}).status_code, 200
+        )
+        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        with self.images.lock:
+            self.assertEqual(self.c.get(IMAGE).data, self.render.return_value)
+        self.assertIs(self.render.call_args.args[-1], True)
+
     def test_verified_and_opt_in_tls_are_separate(self):
         url = "https://" + IP + "/"
         with patch.object(screenshots.http.client, "HTTPSConnection") as connection:

@@ -480,9 +480,11 @@ def create(directory_path=None, password=None, scheduler=False):
             ):
                 pictures.invalidate()
             if cfg["screenshot_auto_trust"] != old["screenshot_auto_trust"]:
+                # An HTTP starting address may reach HTTPS in the browser.
                 db.execute(
                     """UPDATE screenshots SET attempt=NULL,error=''
-                    WHERE url LIKE 'https://%' AND blocked=0"""
+                    WHERE blocked=0 AND (url LIKE 'https://%'
+                    OR error LIKE 'Certificate verification failed.%')"""
                 )
             if not cfg["previews"] or cfg["screenshot_mode"] == "off":
                 db.execute("DELETE FROM screenshots")
