@@ -6,11 +6,17 @@
 
 1. Open **Settings → Updates → Check for updates**.
 2. Read the [release notes](https://github.com/2004lkw/FrostScope-LAN/releases/latest) and [back up your data](#backups).
-3. When scans and DNS operations are idle, select **Update now** for a compatible release. Sign in again after the restart.
+3. When scans, screenshots and add-on operations are idle, select **Update now** for a compatible release. Sign in again after the restart.
 
 **Automatic updates** saves immediately. It checks daily and installs compatible releases when idle. A successful manual check can also trigger installation while automatic updates are enabled. The check contacts GitHub’s public Releases API. GitHub can see the source address. FrostScope sends no inventory, account or DNS configuration with this request.
 
 The Docker launcher verifies the signed application, version and runtime, then checks startup locally. If startup fails, it falls back to the previous version. After a successful install, **Roll back** returns to the previous application, keeps the current data and disables automatic installation.
+
+### Screenshot updates
+
+Starting with the [v0.10.0 screenshot image](installation.md#automatic-chromium-captures), **Update now**, automatic updates and rollback apply to compatible capture logic as well. The isolated screenshot service verifies the capture module separately for each distinct release. It uses the bundled capture if verification or compatibility checks fail. **Settings → Updates** shows the active capture version and the installed image. Updating dashboard features alone leaves cached images intact when the capture code is unchanged.
+
+The service keeps its network isolation. Neither container needs a Docker socket, registry password or Portainer token. Older services continue to use their bundled behavior until the one-time image change. Chromium, Playwright or runtime changes can require a new image. Follow the image tag shown in Settings and use the [image loader](installation.md#load-the-screenshot-service-from-github) to prepare the files.
 
 The app version can be newer than the image tag. Changes to the launcher, base runtime or dependencies require a new container image. In Portainer, import the matching archive for offline installs or pull the versioned registry image. Update the existing stack’s image tag and redeploy when idle. Keep the stack name, port and named volume.
 

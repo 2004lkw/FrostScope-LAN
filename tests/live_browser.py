@@ -14,7 +14,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from frostscope import scope, screenshots, store
+from frostscope import VERSION, renderer, scope, screenshots, store
 from frostscope.app import create
 
 ip = str(scope.private(socket.gethostbyname(socket.gethostname())))
@@ -108,7 +108,10 @@ with ThreadingHTTPServer((ip, 0), Page) as server, tempfile.TemporaryDirectory()
     port = server.server_port
     app = create(root, "local-test-password")
     pics = app.extensions["screenshots"]
-    assert pics.available() and pics.version == "0.9.0" and pics.navigation
+    assert pics.available() and pics.managed and pics.navigation and not pics.issue
+    assert pics.image == renderer.IMAGE and pics.revision
+    assert pics.version == (VERSION if renderer.RELEASE else renderer.IMAGE)
+    print("Isolated capture ready.", pics.image, pics.version, "Signed bundle", bool(renderer.RELEASE))
     with pics.store.open(True) as db:
         store.put(db, "settings", dict(ranges=ip, ports=str(port), scheduled=False))
         store.record(

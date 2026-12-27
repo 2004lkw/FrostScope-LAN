@@ -319,20 +319,34 @@ async function details(s){
       ${area("notes","Notes",s.notes,5)}<button class="primary">Save details</button></form></div>
     <section><h2>Site history</h2>${timeline(detail.events)}</section>`;
 }
+function screenshotUpdate(b){
+  if(!b?.connected)return "";
+  const version=`Screenshot service v${esc(b.version)}`;
+  const guide=`https://github.com/2004lkw/FrostScope-LAN/blob/v${esc(b.required)}/docs/installation.md#automatic-chromium-captures`;
+  if(b.issue==="runtime"){
+    return `<div class="row wrap"><strong>${version}</strong><span class="pill missing">Image change needed</span></div>
+      <small>Use <code>browser-${esc(b.required)}</code> to receive screenshot updates with the dashboard.
+      <a href="${guide}" target="_blank" rel="noopener noreferrer">Update in Portainer ↗</a></small>`;
+  }
+  if(b.issue)return `<p class="alert">Screenshot update failed verification. Using the version included with image v${esc(b.image)}.</p>`;
+  return `<div class="row wrap"><strong>${version}</strong><span class="pill online">Updates with dashboard</span></div>
+    <small>Chromium image v${esc(b.image)}${b.busy?" · Capture in progress":""}</small>`;
+}
 function updatePanel(u){
-  const msg = u.restarting?"Restarting FrostScope…":u.message||(u.available?(u.compatible?"A signed update is available.":"This release needs a new Docker image. Import it in Portainer and keep your existing data volume."):u.latest?"You’re up to date.":"Check GitHub for a new stable release.");
+  const msg = u.restarting?"Restarting FrostScope…":u.message||(u.available?(u.compatible?"A signed update is available.":"This release needs a new Docker image. Import it in Portainer and keep your existing data volume."):u.latest?"Dashboard is up to date.":"Check GitHub for a new stable release.");
   return `<div class="section"><h2>Updates</h2><a href="${esc(u.notes)}" target="_blank" rel="noopener noreferrer">Release notes ${icon("open",14)}</a></div>
   <div class="releaseInfo">${[["Installed","v"+u.current],["Latest",u.latest?"v"+u.latest:"—"],["Docker image","v"+u.base]].map(([t,v])=>`<div><small>${t}</small><strong>${esc(v)}</strong></div>`).join("")}</div>
   <p role="status" class="${u.message?"alert":""}">${esc(msg)}</p>
   ${u.message?'<a href="#logs/application">View application logs</a>':""}
   ${u.automatic&&u.retry_after?`<small>Automatic retry after ${esc(date(u.retry_after))}</small>`:""}
   ${u.failure?`<p class="alert">Version ${esc(u.failure)} failed its startup check. FrostScope recovered automatically. Automatic updates are paused.</p>`:""}
+  ${screenshotUpdate(u.browser)}
   <small>Last checked ${esc(date(u.checked))}</small>
   <div class="row wrap">
   ${btn("update-check","Check for updates","sync")}
   ${u.enabled&&u.available&&u.compatible?btn("update-install","Update now","download","primary"):""}
   ${u.enabled&&u.previous?btn("update-rollback","Roll back to v"+u.previous,"history"):""}</div>
-  ${u.enabled?`<label class="toggle"><span>Automatic updates<small>Check daily and install signed, compatible releases when idle. This preference saves immediately. Updates require signing in again.</small></span><input type="checkbox" id="autoUpdate" ${u.automatic?"checked":""} ${u.failure?"disabled":""}></label>`:"<small>Install and rollback are available when using the Docker launcher.</small>"}`;
+  ${u.enabled?`<label class="toggle"><span>Automatic updates<small>Install signed dashboard and compatible screenshot updates daily when idle. Sign in again after a restart.</small></span><input type="checkbox" id="autoUpdate" ${u.automatic?"checked":""} ${u.failure?"disabled":""}></label>`:"<small>Install and rollback are available when using the Docker launcher.</small>"}`;
 }
 
 async function changeUpdate(action,value){
@@ -358,7 +372,7 @@ async function changeUpdate(action,value){
       }
       throw new Error("Still waiting for the dashboard. Reload the page to check its status.");
     }
-    notice(action==="automatic"?"Automatic updates turned "+(u.automatic?"on":"off"):u.available?"New release available":"You’re up to date");
+    notice(action==="automatic"?"Automatic updates turned "+(u.automatic?"on":"off"):u.available?"New release available":u.browser?.issue?"Dashboard current · Check screenshot service":"You’re up to date");
   }finally{
     if(db&&panel)panel.innerHTML=updatePanel(db.updates);
     asking=false;

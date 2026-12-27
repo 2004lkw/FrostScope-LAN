@@ -59,12 +59,12 @@ def create(directory_path=None, password=None, scheduler=False):
     store = Store(directory_path or os.getenv("FROSTSCOPE_DATA", "data"))
     access = Access(store.path.parent, password)
     plugin = pihole.Plugin(store)
-    pictures = screenshots.Screenshots(store)
-    app.extensions["screenshots"] = pictures
     jobs = Jobs(store, plugin)
+    pictures = screenshots.Screenshots(store, jobs)
+    app.extensions["screenshots"] = pictures
     insights = unifi.Insights(store)
     app.extensions["insights"] = insights
-    updates = Updates(store, jobs, plugin, insights)
+    updates = Updates(store, jobs, plugin, insights, pictures)
     app.extensions.update(store=store, jobs=jobs, plugin=plugin, updates=updates, access=access)
     failures = deque()
     auth_lock = threading.Lock()

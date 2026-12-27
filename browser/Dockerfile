@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-
 WORKDIR /opt/renderer
 COPY package*.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
-COPY render.js ./
+COPY render.js release.js capture.mjs ./
 ENV HOME=/tmp
 USER 10001:10001
 CMD ["node", "render.js"]

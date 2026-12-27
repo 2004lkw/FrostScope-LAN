@@ -170,6 +170,10 @@ class UpdateTests(unittest.TestCase):
         with self.updates.plugin.lock:
             self.updates.change("scheduled")
             self.assertEqual(self.change("install", NEXT).status_code, 400)
+        with self.updates.pictures.lock:
+            self.updates.change("scheduled")
+            self.assertTrue(self.client.get("/api/state").json["updates"]["browser"]["busy"])
+            self.assertEqual(self.change("install", NEXT).status_code, 400)
         self.assertEqual(self.network.call_count, 1)
         self.updates.change("scheduled")
         self.assertEqual(self.releases.state()["pending"], NEXT)

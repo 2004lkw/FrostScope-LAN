@@ -105,7 +105,8 @@ def latest():
 
 
 class Updates:
-    def __init__(self, store, jobs, plugin, insights=None):
+    def __init__(self, store, jobs, plugin, insights=None, pictures=None):
+        self.pictures = pictures
         self.insights = insights
         self.store, self.jobs, self.plugin = store, jobs, plugin
         self.lock = threading.Lock()
@@ -113,7 +114,11 @@ class Updates:
         self.releases = Releases(store.path.parent, os.getenv("FROSTSCOPE_BASE", VERSION))
 
     def plugins_busy(self):
-        return self.plugin.lock.locked() or (self.insights is not None and self.insights.lock.locked())
+        return (
+            self.plugin.lock.locked()
+            or (self.insights is not None and self.insights.lock.locked())
+            or (self.pictures is not None and self.pictures.lock.locked())
+        )
 
     def status(self, db):
         state = self.releases.state()
@@ -121,6 +126,7 @@ class Updates:
         tag = info.get("latest")
         failed = state.get("failure")
         return dict(
+            browser=self.pictures.update_status() if self.pictures else None,
             base=self.releases.base,
             current=VERSION,
             previous=state.get("previous"),
@@ -202,7 +208,7 @@ class Updates:
 
     def stage(self, info, target, rollback, automatic=False):
         if self.jobs.active or self.plugins_busy():
-            raise ValueError("Wait for the active scan or plugin operation to finish.")
+            raise ValueError("Wait for the active scan, screenshot or add-on operation to finish.")
         try:
             if rollback:
                 if not target or target != info["previous"]:
@@ -228,7 +234,9 @@ class Updates:
                 if self.jobs.active or self.plugins_busy():
                     if automatic:
                         return
-                    raise ValueError("Wait for the active scan or plugin operation to finish.")
+                    raise ValueError(
+                        "Wait for the active scan, screenshot or add-on operation to finish."
+                    )
                 state = self.releases.state()
                 if state["current"] != VERSION or state.get("pending"):
                     raise ValueError("Application changed. Reload and try again.")

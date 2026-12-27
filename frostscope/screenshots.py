@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import unquote, urljoin, urlsplit
 
-from . import probe, scope
+from . import probe, renderer, scope
 from .store import app_log, now, settings
 
 SOCKET = Path("/run/frostscope/browser.sock")
@@ -326,7 +326,7 @@ def render(url, permitted, auto_trust=False, *, cfg):
             def send(obj):
                 sock.sendall(json.dumps(obj, separators=(",", ":")).encode() + b"\n")
 
-            send({"url": url, "navigation": True})
+            send({"url": url, "navigation": True, "release": renderer.RELEASE})
             for _ in range(92):
                 remaining = end - time.monotonic()
                 if remaining <= 0 or not permitted():
@@ -395,41 +395,60 @@ def render(url, permitted, auto_trust=False, *, cfg):
 
 
 class Screenshots:
-    def __init__(self, store):
+    def __init__(self, store, jobs):
         self.store = store
+        self.jobs = jobs
         self.lock = threading.Lock()
         self.busy = None
         self.generation = 0
-        self.version = ""
-        self.navigation = False
+        self._disconnected()
+
+    def _disconnected(self):
+        self.version = self.image = self.revision = self.issue = ""
+        self.navigation = self.managed = False
         self.checked = 0
 
     def available(self):
         if not hasattr(socket, "AF_UNIX") or not SOCKET.is_socket():
-            self.version = ""
-            self.navigation = False
-            self.checked = 0
+            self._disconnected()
             return False
         if self.checked and time.monotonic() - self.checked < 10:
             return bool(self.version)
-        version = ""
-        navigation = False
+        version = image = revision = issue = ""
+        navigation = managed = False
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                 sock.settimeout(0.6)
                 sock.connect(str(SOCKET))
-                sock.sendall(b'{"ping":true}\n')
+                sock.sendall(json.dumps({"ping": True, "release": renderer.RELEASE}).encode() + b"\n")
                 with sock.makefile("rb") as reader:
-                    reply = json.loads(reader.readline(256))
+                    reply = json.loads(reader.readline(1024))
                 if isinstance(reply, dict) and reply.get("ready") is True:
                     version = str(reply.get("version", "0.6.0"))
                     navigation = reply.get("navigation") is True
+                    managed = reply.get("managed") is True
+                    image = str(reply.get("image", version))
+                    revision = str(reply.get("revision", version))
+                    issue = str(reply.get("issue", ""))
+                    if not issue and (not managed or image != renderer.IMAGE):
+                        issue = "runtime"
         except (OSError, ValueError):
             pass
-        self.version = version
-        self.navigation = navigation
+        self.version, self.image, self.revision, self.issue = version, image, revision, issue
+        self.navigation, self.managed = navigation, managed
         self.checked = time.monotonic()
         return bool(version)
+
+    def update_status(self):
+        return {
+            "connected": self.available(),
+            "version": self.version,
+            "image": self.image,
+            "required": renderer.IMAGE,
+            "managed": self.managed,
+            "issue": self.issue,
+            "busy": self.lock.locked(),
+        }
 
     def invalidate(self):
         self.generation += 1
@@ -482,7 +501,8 @@ class Screenshots:
         error = error.replace("Try again or save a screenshot.", "Try again shortly.")
         hours = cfg["screenshot_hours"]
         connected = self.available()
-        newer = ts and self.navigation and saved["renderer"] != self.version
+        revision = self.revision or self.version
+        newer = ts and self.navigation and saved["renderer"] != revision
         due = not ts or bool(hours and (newer or source == "legacy" or now() - ts >= hours * 3600))
         code = site["landing_code"] or site["code"] or 0
         # A stored landing can be stale or omit a client-side route. Replay the
@@ -499,13 +519,18 @@ class Screenshots:
         )
         attempt = saved["attempt"] if ts or error else None
         wait = bool(attempt and now() - attempt < (10 if force else 120))
-        if start and eligible and (force or due and (ts or cfg["screenshot_mode"] == "hover")):
+        if (
+            start
+            and not self.jobs.restarting
+            and eligible
+            and (force or due and (ts or cfg["screenshot_mode"] == "hover"))
+        ):
             if self.busy is None and not wait and self.lock.acquire(False):
                 try:
                     self.busy = sid
                     threading.Thread(
                         target=self._run,
-                        args=(sid, url, entry, self.generation, cfg, self.version),
+                        args=(sid, url, entry, self.generation, cfg, revision),
                         daemon=True,
                     ).start()
                 except Exception:
@@ -577,7 +602,7 @@ class Screenshots:
                 try:
                     if self.busy or not self.available():
                         continue
-                    with self.store.open() as db:
+                    with self.jobs.lock, self.store.open() as db:
                         cfg = settings(db)
                         if (
                             not cfg["previews"]

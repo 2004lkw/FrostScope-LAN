@@ -9,9 +9,10 @@ const browserGuide="https://github.com/2004lkw/FrostScope-LAN/blob/main/docs/ins
 function previewSettings(c){
   const connected=db.browser?`Screenshot service · v${esc(db.browserVersion)}`:"Screenshot service unavailable";
   const legacy=db.browser&&!db.browserNavigation;
+  const needsImage=db.browser&&db.updates?.browser?.issue==="runtime";
   return `${toggle("previews","Website previews","Show previews on hover and on the website details page. Turning this off clears saved previews.")}
     <div class="shotOptions"><div class="row wrap"><span class="pill ${db.browser?"online":""}">${connected}</span>
-    ${!db.browser||legacy?`<a href="${browserGuide}" target="_blank" rel="noopener noreferrer">${legacy?"Update service to follow redirects":"Set up automatic screenshots"} ↗</a>`:""}</div>
+    ${!db.browser||legacy||needsImage?`<a href="${browserGuide}" target="_blank" rel="noopener noreferrer">${legacy?"Update service to follow redirects":needsImage?"Enable service updates":"Set up automatic screenshots"} ↗</a>`:""}</div>
     <div class="pair"><label>Screenshots<select name="screenshot_mode">
       ${opt("hover","Automatic on first view",c.screenshot_mode)}${opt("manual","Approve per site",c.screenshot_mode)}${opt("off","Excerpts only",c.screenshot_mode)}
     </select></label>

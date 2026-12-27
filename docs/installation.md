@@ -59,36 +59,26 @@ Hover over a website, select the eye icon or open its details. With **Automatic 
 
 **Updating an existing service in Portainer**
 
-1. Install the dashboard update in **Settings → Updates**. The updater handles the dashboard separately from the screenshot service.
-2. If your registry requires a sign-in, [load the service directly from GitHub](#load-the-screenshot-service-from-github) first. In Portainer, open the existing stack. Under `frostscope-browser` change `image` to `ghcr.io/2004lkw/frostscope-lan:browser-0.9.0`. Use `pull_policy: never` with a loaded image or `pull_policy: missing` if your host can pull from the registry. Keep the dashboard image, ports and volumes as they are.
-3. Update the stack when idle. Reload FrostScope and check for **Screenshot service · v0.9.0** under **Settings → Workspace**. Open a site's preview and select **Refresh screenshot** for an immediate capture.
+1. Install the dashboard update under **Settings → Updates**. If **Updates with dashboard** appears next to the screenshot service, compatible capture changes are already included. No stack change is needed.
+2. For an older service, [prepare its Docker image](#load-the-screenshot-service-from-github). In Portainer, edit the existing stack. Under `frostscope-browser` use `image: ghcr.io/2004lkw/frostscope-lan:browser-0.10.0` and `pull_policy: never` for a loaded image. Keep the dashboard image, ports, shared socket and data volume unchanged.
+3. Update the stack when idle and leave image re-pulling off. Check **Settings → Updates** for **Updates with dashboard** and **Chromium image v0.10.0**. Open a site's preview to verify a capture.
 
 **New installations** can use [compose-browser.yaml](../compose-browser.yaml). To add screenshots to an existing dashboard, [back up the volume](maintenance.md#backups), update the dashboard, then copy the `frostscope-browser` service, the dashboard’s dependency and `frostscope-browser:/run/frostscope:ro` mount, and the browser volume declaration. Redeploy when idle.
 
-**Offline Docker hosts** can use [portainer-browser.yaml](../portainer-browser.yaml) and the [release archives](https://github.com/2004lkw/FrostScope-LAN/releases/tag/v0.9.0) for their architecture. An existing installation only needs the new `FrostScope-browser-ARCH.tar.gz` container image imported before step 3. Keep `pull_policy: never` for offline use.
+**Offline Docker hosts** can use [portainer-browser.yaml](../portainer-browser.yaml) and the [release archives](https://github.com/2004lkw/FrostScope-LAN/releases/tag/v0.10.0) for their architecture. An existing installation only needs the new `FrostScope-browser-ARCH.tar.gz` container image imported before step 3. Keep `pull_policy: never` for offline use.
 
 ### Load the screenshot service from GitHub
 
-Run this on the Linux Docker host to fetch the matching container image and check its checksum. It only loads the new image. Return to step 2 above to switch the running stack.
+If the host can pull from the GitHub registry, use `pull_policy: missing` and the image tag in step 2. Otherwise, run the following on the Docker host with Python 3.9+ and OpenSSL 3 or the Python `cryptography` package.
 
 ```sh
-(
-  set -eu
-  arch=$(docker version --format '{{.Server.Arch}}')
-  case "$arch" in amd64|arm64) ;; *) echo "Unsupported architecture $arch" >&2; exit 1 ;; esac
-  work=$(mktemp -d)
-  cd "$work"
-  file="FrostScope-browser-$arch.tar.gz"
-  release=https://github.com/2004lkw/FrostScope-LAN/releases/download/v0.9.0
-  curl -fsSL "$release/SHA256SUMS" -o SHA256SUMS
-  curl -fsSL "$release/$file" -o "$file"
-  grep -F "  $file" SHA256SUMS | sha256sum -c -
-  docker load -i "$file"
-  rm -f "$file" SHA256SUMS
-  cd ..
-  rmdir "$work"
-)
+curl -fsSL https://github.com/2004lkw/FrostScope-LAN/releases/download/v0.10.0/frostscope_images.py -o frostscope_images.py
+python3 frostscope_images.py 0.10.0 --apply
 ```
+
+The [image loader](../tools/frostscope_images.py) detects AMD64 or ARM64, verifies the signed release manifest, checks the download, and loads the screenshot image directly into Docker. Continue with step 2 above to activate it. It never restarts containers or edits the stack.
+
+Omit `--apply` to preview the tags. For a new installation, add `--load both` to prepare the dashboard as well. Use `--load app` for the dashboard alone. The loader supports releases starting with v0.10.0.
 
 ### What the preview shows
 

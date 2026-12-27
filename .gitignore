@@ -24,3 +24,5 @@ __pycache__/
 *.tar*
 *.fsu
 SHA256SUMS
+/frostscope/_capture.py
+/FrostScope-images.signed

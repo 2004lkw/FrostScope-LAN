@@ -238,3 +238,22 @@ test("updating a subnet keeps the same button, keyboard tab stop and address hin
   vm.runInContext("hosts.clear()",app);
   assert.equal(app.refreshNetworkMap(),false);
 });
+
+test("settings distinguish dashboard, bundled image and compatible screenshot upgrades",()=>{
+  const {app}=dashboard();
+  const browser={connected:true,image:"0.10.0",version:"0.11.2",required:"0.10.0",managed:true};
+  const u={current:"0.11.2",latest:"0.11.2",enabled:true,base:"0.9.0",browser};
+  const ok=app.updatePanel(u);
+  assert.match(ok,/Screenshot service v0.11.2/);
+  assert.match(ok,/Chromium image v0.10.0/);
+  assert.match(ok,/Updates with dashboard/);
+  browser.issue="runtime";
+  const stale=app.updatePanel(u);
+  assert.match(stale,/browser-0.10.0/);
+  assert.match(stale,/Update in Portainer/);
+  assert.doesNotMatch(stale,/Updates with dashboard|You’re up to date/);
+  browser.issue="signature";
+  assert.match(app.updatePanel(u),/failed verification/);
+  browser.connected=false;
+  assert.doesNotMatch(app.updatePanel(u),/Screenshot service|failed verification|Update in Portainer/);
+});

@@ -67,8 +67,22 @@ jobs:
             done
           fi
           sha256sum *.tar.gz *.fsu compose.yaml portainer-offline.yaml compose-browser.yaml portainer-browser.yaml > SHA256SUMS
+      - name: Verify signed dashboard and screenshot updates together
+        env:
+          FROSTSCOPE_LAN_IP: 127.0.0.1
+        run: |
+          docker load -i FrostScope-amd64.tar.gz
+          docker load -i FrostScope-browser-amd64.tar.gz
+          docker compose -f portainer-browser.yaml up -d --wait --wait-timeout 85
+          docker compose -f portainer-browser.yaml exec -T frostscope python -c 'from frostscope import renderer; assert renderer.RELEASE'
+          docker compose -f portainer-browser.yaml exec -T frostscope python - < tests/live_browser.py
+          docker compose -f portainer-browser.yaml down
+      - name: Sign Docker image checksums
+        env:
+          FROSTSCOPE_RELEASE_KEY: ${{ secrets.FROSTSCOPE_RELEASE_KEY }}
+        run: python package_app.py images
       - name: Publish release files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "FrostScope $GITHUB_REF_NAME" --notes-file RELEASE.md FrostScope-*.tar.gz FrostScope-*.fsu SHA256SUMS compose.yaml portainer-offline.yaml compose-browser.yaml portainer-browser.yaml
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "FrostScope $GITHUB_REF_NAME" --notes-file RELEASE.md FrostScope-images.signed tools/frostscope_images.py FrostScope-*.tar.gz FrostScope-*.fsu SHA256SUMS compose.yaml portainer-offline.yaml compose-browser.yaml portainer-browser.yaml
