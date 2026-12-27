@@ -9,6 +9,14 @@ from .store import get, now, rows, settings
 RETENTION = 30 * 86400
 
 
+def present_devices(devices):
+    # Format only response copies. The controller cache and snapshots retain
+    # original names, even when several addresses share a device model.
+    oui.annotate(devices)
+    for device in devices:
+        device["name"] = unifi.display_name(device)
+
+
 def current(db, plugin, *, for_snapshot=False):
     hosts = reachability.network(db)
     if plugin and settings(db)["pihole"]:
@@ -25,7 +33,7 @@ def current(db, plugin, *, for_snapshot=False):
         if not for_snapshot:
             for host in hosts:
                 if "unifi" in host:
-                    oui.annotate(host["unifi"]["devices"])
+                    present_devices(host["unifi"]["devices"])
     return hosts
 
 
@@ -91,7 +99,7 @@ def read(db, run):
             if any(r["id"] not in names for r in item["devices"] + item["dns"]):
                 host.pop("unifi")
             else:
-                oui.annotate(item["devices"])
+                present_devices(item["devices"])
                 if not cfg["pihole"]:
                     item["warnings"] = []
         if not cfg["pihole"]:

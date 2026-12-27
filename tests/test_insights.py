@@ -49,6 +49,60 @@ class Inventory(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.json)
         return r.json
 
+    def test_only_a_matching_separate_mac_suffix_is_hidden(self):
+        for name, addr, expected in [
+            ("Workshop TV Ab:0F", "00:00:0c:44:ab:0f", "Workshop TV"),
+            ("Workshop TV   ab:0f", "00-00-0C-44-AB-0F", "Workshop TV"),
+            ("TV ab:0f", "00:00:0c:44:ab:0e", "TV ab:0f"),
+            ("TV ab:0f", None, "TV ab:0f"),
+            ("TV ab:0f", "ab:0f", "TV ab:0f"),
+            ("ab:0f", "00:00:0c:44:ab:0f", "ab:0f"),
+            ("TV-ab:0f", "00:00:0c:44:ab:0f", "TV-ab:0f"),
+            ("TV ab:0f upstairs", "00:00:0c:44:ab:0f", "TV ab:0f upstairs"),
+        ]:
+            self.assertEqual(unifi.display_name(dict(name=name, mac=addr)), expected)
+
+    def test_clean_names_in_live_history_and_export_without_changing_identity(self):
+        first = client(name="Workshop TV 00:01")
+        other = client(name="Workshop TV 00:02", mac="02:00:00:00:00:02")
+        with self.store.open(True) as db:
+            store.put(db, "unifi_names", {"a": "Workshop"})
+            db.execute("INSERT INTO host_labels VALUES(?,?)", (IP, "Custom TV 00:01"))
+            unifi.cache(db, "a", *example(first, other), store.now())
+            db.execute("INSERT INTO runs(id,mode) VALUES(1,'full')")
+            network_history.capture(db, None, 1)
+            self.assertEqual(
+                next(h for h in network_history.current(db, None, for_snapshot=True) if h["ip"] == IP)[
+                    "unifi"
+                ]["devices"][0]["name"],
+                first["name"],
+            )
+        for view in (
+            self.c.get("/api/network").json,
+            self.c.get("/api/network/history/1").json["hosts"],
+        ):
+            host = next(h for h in view if h["ip"] == IP)
+            self.assertEqual(host["device_name"], "Custom TV 00:01")
+            devices = host["unifi"]["devices"]
+            self.assertEqual([d["name"] for d in devices], ["Workshop TV"] * 2)
+            self.assertEqual({d["mac"] for d in devices}, {first["mac"], other["mac"]})
+        report = dict(report="network", addresses=[IP], columns=["UniFi names", "UniFi MAC"])
+        data = self.c.post("/api/export", json=report).get_data(as_text=True)
+        self.assertIn("Workshop TV", data)
+        self.assertNotIn(first["name"], data)
+        self.assertIn(first["mac"], data)
+        self.assertIn(other["mac"], data)
+        with self.store.open(True) as db:
+            raw = {json.loads(r[0])["name"] for r in db.execute("SELECT details FROM unifi_clients")}
+            self.assertEqual(raw, {first["name"], other["name"]})
+            unifi.cache(db, "a", *example(client(name="Workshop TV"), other), store.now())
+            self.assertIsNone(db.execute("SELECT message FROM unifi_changes").fetchone())
+            unifi.cache(db, "a", *example(client(name="Lobby TV 00:01"), other), store.now())
+            self.assertEqual(
+                db.execute("SELECT message FROM unifi_changes").fetchone()[0],
+                "Workshop TV renamed to Lobby TV",
+            )
+
     def test_offline_prefix_lookup(self):
         self.assertGreater(len(oui.assignments()), 50000)
         for mac, prefix, owner in [

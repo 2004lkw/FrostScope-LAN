@@ -18,6 +18,8 @@ There is no fixed console limit. FrostScope refreshes up to three consoles at a 
 
 ## Find a client
 
+FrostScope hides a trailing pair such as `ab:0f` in a UniFi name only when it matches the last two bytes of that device’s MAC. The original name stays in the cache. Custom names and DNS records are unchanged.
+
 Search by name, location, model, MAC address, vendor or band. **Wi-Fi clients** shows wireless devices. **Wi-Fi · 1–2 bars** narrows the list to weak signals. An orange dot on the network map marks a connected UniFi device. The normal scan status remains independent.
 
 **Full network** and **UniFi Insights** show three separate columns. Multiple connected clients at the same IP each get their own row.

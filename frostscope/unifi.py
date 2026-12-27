@@ -10,9 +10,21 @@ from . import scope
 from . import unifi_api as api
 from .pihole_servers import ServerList
 from .store import app_log, get, now, put, rows, settings
+from .unifi_wifi import mac
 
 TABLES = ("unifi_clients", "unifi_dns", "unifi_changes", "unifi_state")
 INTERVAL = 900
+
+
+def display_name(device):
+    """Hide a separate trailing pair only when the full device MAC confirms it."""
+    name = device.get("name") or ""
+    parts = name.rsplit(None, 1)
+    if len(parts) == 2 and len(parts[1]) == 5:
+        address = mac(device.get("mac"))
+        if address and parts[1].lower() == address[-5:]:
+            return parts[0]
+    return name
 
 
 def permitted(cfg):
@@ -50,12 +62,13 @@ def cache(db, uid, sites, notice, stamp):
             if not seen or not baseline or not baseline[0]:
                 continue
             prev = prior.get((sid, ident))
-            who = d["name"] or d["mac"] or d["kind"]
+            name = display_name(d)
+            who = name or d["mac"] or d["kind"]
             if not prev:
                 change = f"New · {who}"
             elif prev["ip"] != ip:
                 change = f"{who} moved from {prev['ip']}"
-            elif (old := json.loads(prev["details"])["name"]) and d["name"] and old != d["name"]:
+            elif (old := display_name(json.loads(prev["details"]))) and name and old != name:
                 change = f"{old} renamed to {who}"
             else:
                 continue
