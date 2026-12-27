@@ -38,6 +38,7 @@ HTML = ("text/html", "application/xhtml+xml")
 ERROR_PAGES = (400, 404)
 BLOCKED = "The page tried to leave the permitted preview scope. Open the site directly."
 LOOP = "The page kept redirecting. No new screenshot was saved."
+API_BLOCKED = "The page stayed blank or loading. It requested device API data that previews block."
 
 
 class CaptureError(ValueError):
@@ -335,6 +336,7 @@ def render(url, permitted, auto_trust=False, *, cfg):
     """Broker approved pages and same-origin assets for one anonymous browser."""
     end = time.monotonic() + 32
     total = 0
+    blocked_api = False
     nav = Navigation(url, cfg)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(2)
@@ -364,12 +366,16 @@ def render(url, permitted, auto_trust=False, *, cfg):
                     ):
                         if blank_image(png):
                             raise CaptureError(
-                                "Chromium returned a blank page. The screenshot was not saved."
+                                API_BLOCKED
+                                if blocked_api
+                                else "Chromium returned a blank page. The screenshot was not saved."
                             )
                         return png
                     break
                 if msg.get("error") == "empty":
-                    raise CaptureError("The page stayed blank or loading.")
+                    raise CaptureError(
+                        API_BLOCKED if blocked_api else "The page stayed blank or loading."
+                    )
                 if msg.get("error") == "busy":
                     raise BrowserBusy("The screenshot service was busy.")
                 if msg.get("error") == "navigation":
@@ -384,6 +390,11 @@ def render(url, permitted, auto_trust=False, *, cfg):
                 allowed = document or (
                     nav.seen and nav.expected is None and resource(nav.current, target, kind)
                 )
+                if not allowed and kind in ("fetch", "xhr") and isinstance(target, str):
+                    # Keep only a diagnostic flag. Do not log the URL, send the
+                    # request or change a successful screenshot's status.
+                    if "api" in urlsplit(target).path.lower().split("/"):
+                        blocked_api = True
                 if allowed and total < 24 * MIB and permitted():
                     try:
                         data = fetch(

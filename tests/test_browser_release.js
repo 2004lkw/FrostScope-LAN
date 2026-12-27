@@ -1,12 +1,66 @@
 "use strict";
 const assert=require("node:assert/strict");
 const {test}=require("node:test");
+const {EventEmitter}=require("node:events");
 const {generateKeyPairSync,sign}=require("node:crypto");
 const {selectCapture,createSelector}=require("../browser/release.js");
 const image=require("../browser/package.json").version;
 const {privateKey,publicKey}=generateKeyPairSync("ed25519");
 const pick=createSelector(publicKey);
 const context="FrostScope screenshot release v1\n";
+
+test("late page requests never write after the final screenshot or an error",async t=>{
+  const {capture}=await import("../browser/capture.mjs");
+  let clock=100000;
+  t.mock.method(Date,"now",()=>clock);
+  for(const outcome of ["image","empty","render","disconnect"]){
+    const url="http://192.0.2.1/", pending=new Map(), client=new EventEmitter();
+    const session=new EventEmitter(), page=new EventEmitter(), final=[], writes=[];
+    const request=(resourceType,path="")=>session.emit("Fetch.requestPaused",{
+      frameId:"frame",requestId:resourceType,request:{url:url+path,method:"GET"},resourceType
+    });
+    session.send=async()=>({frameTree:{frame:{id:"frame"}}});
+    page.mainFrame=()=>"frame";
+    page.url=()=>url;
+    page.goto=async()=>{
+      request("Document");
+      page.emit("framenavigated","frame");
+      if(outcome==="render")throw Error("Fixture failed");
+      if(outcome==="disconnect"){
+        client.writable=false;
+        client.writableEnded=true;
+        request("Script","late.js");
+      }
+    };
+    page.waitForTimeout=async()=>{clock+=1000};
+    page.evaluate=async()=>outcome==="empty"?null:{login:true,layout:[1]};
+    page.screenshot=async()=>Buffer.from("image");
+    client.writable=true;
+    client.write=line=>{
+      const {id,kind}=JSON.parse(line);
+      writes.push(kind);
+      pending.get(id)({mime:"text/html",data:"b2s="});
+      pending.delete(id);
+    };
+    client.end=line=>{
+      final.push(JSON.parse(line));
+      // Socket.end() ends writes well before socket.destroyed becomes true.
+      client.writable=false;
+      client.writableEnded=true;
+      request("Image","late.png");
+    };
+    const browser={
+      newContext:async()=>({newPage:async()=>page,newCDPSession:async()=>session}),
+      close:async()=>request("Script","after-close.js")
+    };
+    await capture({launch:async()=>browser},client,url,pending,true);
+    assert.deepEqual(writes,["document"],outcome);
+    assert.equal(pending.size,0);
+    assert.equal(final.length,outcome==="disconnect"?0:1);
+    if(outcome==="image")assert.ok(final[0].image);
+    if(outcome==="empty"||outcome==="render")assert.equal(final[0].error,outcome);
+  }
+});
 
 function bundle(version,runtime=image,source=`export function capture(){return "${version}"}`,domain=context){
   const message=Buffer.from(domain+JSON.stringify({version,runtime,source}));

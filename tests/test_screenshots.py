@@ -1,4 +1,6 @@
 import gzip
+import io
+import json
 import struct
 import tempfile
 import threading
@@ -16,6 +18,26 @@ IMAGE = "/api/sites/1/screenshot"
 
 
 class NavigationTests(unittest.TestCase):
+    def test_blank_dynamic_login_records_only_the_blocked_request_class(self):
+        messages = [
+            {"get": URL, "id": 1, "kind": "document"},
+            {"get": URL + "api/session?secret=private", "id": 2, "kind": "xhr"},
+            {"error": "empty"},
+        ]
+        stream = io.BytesIO(b"".join(json.dumps(m).encode() + b"\n" for m in messages))
+        with (
+            patch.object(screenshots.socket, "AF_UNIX", 1, create=True),
+            patch.object(screenshots.socket, "socket") as sock,
+            patch.object(screenshots, "fetch", return_value=("text/html", b"<body>", 200)) as fetch,
+        ):
+            sock.return_value.__enter__.return_value.makefile.return_value = stream
+            with self.assertRaises(screenshots.CaptureError) as error:
+                screenshots.render(URL, lambda: True, cfg=scope.DEFAULTS)
+        self.assertEqual(str(error.exception), screenshots.API_BLOCKED)
+        self.assertNotIn("private", str(error.exception))
+        fetch.assert_called_once()
+        self.assertEqual(fetch.call_args.args[0], URL)
+
     def test_redirect_then_script_and_client_route(self):
         nav = screenshots.Navigation(URL, scope.DEFAULTS)
         nav.document(URL)

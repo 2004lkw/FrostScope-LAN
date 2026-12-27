@@ -64,12 +64,20 @@ async function settledScreenshot(page,nav,pending,deadline){
 export async function capture(chromium,client,url,pending,navigation){
   const initial=new URL(url);
   const deadline=Date.now()+26000;
-  let browser,serial=0;
-  const stop=()=>{if(browser)browser.close().catch(()=>{})};
+  let browser,serial=0,finished=false;
+  // Closing Chromium is asynchronous. A page can still request assets after
+  // socket.end() has started, while socket.destroyed is still false.
+  const writable=()=>!finished&&client.writable&&!client.writableEnded&&!client.destroyed;
+  const finish=reply=>{
+    if(!writable())return;
+    finished=true;
+    client.end(JSON.stringify(reply)+"\n");
+  };
+  const stop=()=>{finished=true;if(browser)browser.close().catch(()=>{})};
   client.once("close",stop);
   try{
     browser=await chromium.launch({executablePath:"/usr/bin/chromium",headless:true,timeout:12000});
-    if(client.destroyed)return;
+    if(!writable())return;
     const context=await browser.newContext({viewport:{width:1280,height:800},deviceScaleFactor:1,
       acceptDownloads:false,serviceWorkers:"block",reducedMotion:"reduce",locale:"en-US"});
     const page=await context.newPage();
@@ -89,6 +97,7 @@ export async function capture(chromium,client,url,pending,navigation){
       if(event.frameId===frame&&event.reason?.startsWith("formSubmission"))nav.failed=true;
     });
     session.on("Fetch.requestPaused",async event=>{
+      if(!writable())return;
       const {requestId,request,frameId,resourceType}=event;
       const kind=resourceType.toLowerCase(),doc=kind==="document"&&frameId===frame;
       const deny=()=>{
@@ -96,7 +105,7 @@ export async function capture(chromium,client,url,pending,navigation){
         return session.send("Fetch.failRequest",{requestId,errorReason:"BlockedByClient"}).catch(()=>{});
       };
       try{
-        if(client.destroyed||nav.failed||request.method!=="GET"||frameId!==frame||
+        if(nav.failed||request.method!=="GET"||frameId!==frame||
           request.url.length>2048||serial>=90||
           !["document","script","stylesheet","font","image","fetch","xhr"].includes(kind))return deny();
         const target=new URL(request.url);
@@ -114,7 +123,8 @@ export async function capture(chromium,client,url,pending,navigation){
           pending.set(id,resolve);
           client.write(JSON.stringify({id,get:target.href,kind,navigation})+"\n");
         });
-        if(!reply||client.destroyed)return deny();
+        if(!writable())return;
+        if(!reply)return deny();
         nav.activity=Date.now();
         if(doc&&navigation&&reply.redirect){
           await session.send("Fetch.fulfillRequest",{requestId,responseCode:reply.status,
@@ -135,15 +145,13 @@ export async function capture(chromium,client,url,pending,navigation){
       if(nav.documents<2&&!nav.failed)throw e;
     }
     const png=await settledScreenshot(page,nav,pending,deadline);
-    if(!png){
-      if(!client.destroyed)client.end(JSON.stringify({error:nav.failed?"navigation":"empty"})+"\n");
-      return;
-    }
+    if(!png)return finish({error:nav.failed?"navigation":"empty"});
     if(png.length>3*1024*1024)throw Error("Image too large");
-    if(!client.destroyed)client.end(JSON.stringify({image:png.toString("base64")})+"\n");
+    finish({image:png.toString("base64")});
   }catch{
-    if(!client.destroyed)client.end('{"error":"render"}\n');
+    finish({error:"render"});
   }finally{
+    finished=true;
     client.removeListener("close",stop);
     if(browser)await browser.close().catch(()=>{});
   }
