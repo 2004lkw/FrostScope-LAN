@@ -46,29 +46,6 @@ def verified_tls():
     return ssl.create_default_context()
 
 
-def upload_png(data):
-    """Only accept bounded canvas pixels. Never store an original file or its metadata."""
-    if len(data) < 4:
-        raise ValueError("Missing screenshot.")
-    width, height = struct.unpack(">HH", data[:4])
-    size = width * height
-    if not (
-        1 <= width <= 1600 and 1 <= height <= 1600 and size <= 1_024_000 and len(data) == 4 + 4 * size
-    ):
-        raise ValueError("Invalid screenshot size.")
-    rgb = bytearray(3 * size)
-    for i in range(3):
-        rgb[i::3] = data[4 + i :: 4]
-    stride = width * 3
-    raw = b"".join(b"\0" + rgb[i : i + stride] for i in range(0, len(rgb), stride))
-
-    def chunk(name, value):
-        return struct.pack(">I", len(value)) + name + value + struct.pack(">I", zlib.crc32(name + value))
-
-    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    return PNG + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw, 3)) + chunk(b"IEND", b"")
-
-
 def blank_image(png):
     """Check for a single solid color, including captures from the older Chromium image."""
     width, height, depth, mode, compression, filters, interlace = struct.unpack(">IIBBBBB", png[16:29])
@@ -275,9 +252,7 @@ def render(url, permitted, auto_trust=False):
                         return png
                     break
                 if msg.get("error") == "empty":
-                    raise CaptureError(
-                        "The page stayed blank or loading. Try again or save a screenshot."
-                    )
+                    raise CaptureError("The page stayed blank or loading. Try again shortly.")
                 if msg.get("error") == "busy":
                     raise BrowserBusy("The screenshot browser is busy. Try again shortly.")
                 if "error" in msg:
@@ -341,40 +316,19 @@ class Screenshots:
     def invalidate(self):
         self.generation += 1
 
-    def save_uploaded(self, db, sid, png):
-        site = db.execute("SELECT * FROM sites WHERE id=?", (sid,)).fetchone()
-        url = destination(site, settings(db)) if site else None
-        if (
-            not url
-            or db.execute("SELECT 1 FROM screenshots WHERE site=? AND blocked=1", (sid,)).fetchone()
-        ):
-            raise ValueError("Screenshots are disabled for this site.")
-        if self.busy == sid:
-            self.invalidate()
-        self._save(db, sid, url, png, "upload")
-        return self.state(db, sid)
-
-    def _save(self, db, sid, url, png, source):
-        reserved = (
-            db.execute(
-                "SELECT sum(length(image)) FROM screenshots WHERE source='upload' AND site!=?", (sid,)
-            ).fetchone()[0]
-            or 0
-        )
-        if reserved + len(png) > 96 * MIB:
-            raise CaptureError("Screenshot storage is full. Remove a saved upload first.")
+    def _save(self, db, sid, url, png):
         stamp = now()
         db.execute(
             """INSERT OR REPLACE INTO screenshots(site,url,captured,attempt,image,source)
             VALUES(?,?,?,?,?,?)""",
-            (sid, url, stamp, stamp, png, source),
+            (sid, url, stamp, stamp, png, "browser"),
         )
         size = db.execute("SELECT sum(length(image)) FROM screenshots").fetchone()[0] or 0
         if size <= 96 * MIB:
             return
         for r in db.execute(
             """SELECT site,length(image) AS size FROM screenshots
-            WHERE image IS NOT NULL AND source!='upload' AND site!=? ORDER BY captured,site""",
+            WHERE image IS NOT NULL AND site!=? ORDER BY captured,site""",
             (sid,),
         ).fetchall():
             db.execute("DELETE FROM screenshots WHERE site=?", (r["site"],))
@@ -400,22 +354,26 @@ class Screenshots:
         ).fetchone()
         blocked = bool(saved and saved["blocked"])
         valid = saved and url and saved["url"] == url and not blocked
-        ts = saved["captured"] if valid else None
+        # Only browser captures count as approval or a cache hit. A manually
+        # supplied image from an older release can be replaced on the next view.
+        source = saved["source"] if valid else ""
+        ts = saved["captured"] if source in ("browser", "legacy") else None
         error = saved["error"] if valid else ""
+        # Older cached errors suggested an action that no longer exists.
+        error = error.replace("Try again or save a screenshot.", "Try again shortly.")
         hours = cfg["screenshot_hours"]
-        source = saved["source"] if ts else ""
         approved = cfg["screenshot_auto_trust"]
         due = not ts or bool(hours and (source == "legacy" or now() - ts >= hours * 3600))
         connected = self.available()
         eligible = bool(
             url
             and not blocked
-            and source != "upload"
             and connected
             and site["state"] == "online"
             and 200 <= (site["landing_code"] or site["code"] or 0) < 300
         )
-        wait = bool(valid and saved["attempt"] and now() - saved["attempt"] < (10 if force else 120))
+        attempt = saved["attempt"] if ts or error else None
+        wait = bool(attempt and now() - attempt < (10 if force else 120))
         if start and eligible and (force or due and (ts or cfg["screenshot_mode"] == "hover")):
             if self.busy is None and not wait and self.lock.acquire(False):
                 try:
@@ -435,7 +393,6 @@ class Screenshots:
                 )
         return dict(
             captured=ts,
-            uploaded=source == "upload",
             browser=connected,
             error=error,
             busy=self.busy == sid,
@@ -466,7 +423,7 @@ class Screenshots:
             except Exception:
                 png, error = (
                     None,
-                    "Chromium could not finish loading the page. Try again or save a screenshot.",
+                    "Chromium could not finish loading the page. Try again shortly.",
                 )
             with self.store.open(True) as db:
                 row = db.execute("SELECT * FROM sites WHERE id=?", (sid,)).fetchone()
@@ -474,11 +431,8 @@ class Screenshots:
                     return
                 db.execute("DELETE FROM screenshots WHERE site=? AND url!=?", (sid, url))
                 if png:
-                    try:
-                        self._save(db, sid, url, png, "browser")
-                        return
-                    except CaptureError as exc:
-                        error = str(exc)
+                    self._save(db, sid, url, png)
+                    return
                 db.execute(
                     """INSERT INTO screenshots(site,url,attempt,error) VALUES(?,?,?,?)
                     ON CONFLICT(site) DO UPDATE SET error=excluded.error,attempt=excluded.attempt""",
@@ -506,7 +460,8 @@ class Screenshots:
                             continue
                         candidates = db.execute(
                             """SELECT p.site FROM screenshots p JOIN sites s ON p.site=s.id
-                            WHERE p.blocked=0 AND p.source!='upload' AND s.state='online' AND p.captured IS NOT NULL
+                            WHERE p.blocked=0 AND p.source IN ('browser','legacy')
+                            AND s.state='online' AND p.captured IS NOT NULL
                             AND COALESCE(p.attempt,0)<? AND p.captured<? ORDER BY p.attempt""",
                             (now() - 1800, now() - cfg["screenshot_hours"] * 3600),
                         ).fetchall()

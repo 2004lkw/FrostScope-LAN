@@ -413,7 +413,6 @@ button.ipLink{padding:4px 0}
 .shotText{padding:14px;background:#0a1b30;border-radius:9px;margin:10px 0;overflow-wrap:anywhere}
 .shotText p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;margin:5px 0 0;color:#c5d6e9}
 .shotText b{color:var(--muted);font-weight:560;font-size:12px}
-.shotBox canvas{width:100%;max-height:50vh;object-fit:contain;display:block}
 .shotBox{margin:12px 0;min-width:0;overflow-wrap:anywhere}
 .shotBox small{display:block;margin:7px 0}
 .shotDate{color:var(--ice)}

@@ -173,6 +173,34 @@ test("an open name editor defers live updates and Escape cancels without leaving
   assert.equal(draws,1);
 });
 
+test("website previews use browser captures and refresh without file controls",async()=>{
+  const {app,elements}=dashboard();
+  vm.runInContext(readFileSync("frostscope/static/previews.js","utf8"),app);
+  const settings={previews:true,screenshot_mode:"hover",screenshot_hours:24};
+  const site={id:7,title:"Sample",state:"online"};
+  const photo={captured:1750000000,allowed:true,eligible:true,browser:true};
+  app.fixture={sites:[site],settings,browser:true,browserVersion:"0.8.0"};
+  vm.runInContext("db=fixture",app);
+  const saved=app.picture(site,photo);
+  const first=app.picture(site,{...photo,captured:null});
+  const unavailable=app.picture(site,{allowed:true,browser:false});
+  assert.match(saved,/Refresh screenshot/);
+  assert.match(saved,/Captured by Chromium/);
+  assert.match(first,/Capture screenshot/);
+  assert.match(unavailable,/Screenshot browser unavailable/);
+  assert.doesNotMatch(saved+first+unavailable+app.previewSettings(settings),/upload|type="file"|save screenshot|replace screenshot/i);
+  const calls=[];
+  const box=elements["#detailPicture"]={isConnected:true,dataset:{id:"7"}};
+  app.api=async(path,data)=>{calls.push({path,force:data?.force});return photo;};
+  app.loadDetailPicture();
+  await app.shotAction("shot-refresh","7");
+  assert.deepEqual(calls,[
+    {path:"sites/7/preview",force:undefined},
+    {path:"sites/7/preview",force:true}
+  ]);
+  assert.match(box.innerHTML,/Refresh screenshot/);
+});
+
 test("updating a subnet keeps the same button, keyboard tab stop and address hint",()=>{
   const {app,elements}=dashboard();
   const net="192.0.2", ip=net+".8";

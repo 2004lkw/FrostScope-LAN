@@ -55,17 +55,13 @@ For a managed passphrase, mount a [Docker secret](https://docs.docker.com/compos
 
 Open the eye icon beside a website or open its details. Hover over a link to see the same preview. FrostScope labels each image with its source and time. When only text is available, it appears as a **Text excerpt**.
 
-### Save a screenshot from a phone, tablet or computer
-
-Use **Upload screenshot** to choose a PNG, JPEG or WebP image up to 20 MiB. Review it and choose **Save screenshot**. Everyone with dashboard access can see it, so crop out private details first. FrostScope saves a scaled copy and pauses automatic capture for this website. **Remove upload** restores the current capture settings. Uploads work in either stack with screenshots enabled.
-
 ### Automatic Chromium captures
 
 - **New installation** — Use [compose-browser.yaml](../compose-browser.yaml) with registry access. For offline Portainer, import both `FrostScope-ARCH.tar.gz` and `FrostScope-browser-ARCH.tar.gz` for the host architecture and use [portainer-browser.yaml](../portainer-browser.yaml).
 - **Adding the browser** — [Back up the volume](maintenance.md#backups) and install the dashboard update first. Import the browser archive for an offline stack. Copy the `frostscope-browser` service, the dashboard’s dependency and `frostscope-browser:/run/frostscope:ro` mount, and the browser volume declaration from the matching YAML. Keep the current dashboard image, stack name, data volume, settings and ports. Redeploy when idle.
 - **Updating an existing browser** — The dashboard updater handles application files. To get the new page loading checks, open the existing stack in Portainer and change only the `frostscope-browser` image to `ghcr.io/2004lkw/frostscope-lan:browser-0.8.0`. For offline stacks, import the matching [v0.8.0 browser archive](https://github.com/2004lkw/FrostScope-LAN/releases/tag/v0.8.0) first. Update the stack when idle. Verify **Browser connected · v0.8.0** in **Settings → Workspace**.
 
-**Capture on hover** renders eligible sites when viewed. With **Approve per site**, select **Capture screenshot** for each site. **Refresh screenshot** requests a new capture. A failed capture keeps the last successful image. The browser uses an anonymous session, so protected sites may show a sign-in screen. It runs in an isolated container and receives the saved page and permitted same-origin static files over a shared socket. Pages that require a signed-in session, external content or device API calls may need an upload.
+**Capture on hover** renders eligible sites when viewed. With **Approve per site**, select **Capture screenshot** for each site. **Refresh screenshot** requests a new capture. A failed capture keeps the last successful image. The browser uses an anonymous session, so protected sites may show a sign-in screen. It runs in an isolated container and receives the saved page and permitted same-origin static files over a shared socket. Pages that rely on a signed-in session, external content or device API calls may look incomplete.
 
 **Auto-trust certificates** is off by default. For a self-signed login page on a trusted network, enable it under **Settings → Workspace → Website previews**, save settings, then refresh the screenshot. This skips certificate and hostname verification for all HTTPS screenshots, including redirects to HTTPS. It does not install a certificate or change discovery, add-on or updater connections. Leave it off when you need to verify the site's identity.
 

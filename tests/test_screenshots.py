@@ -191,31 +191,60 @@ class BrowserTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             screenshots.blank_image(image(lines[:-1]))
 
-    def test_upload_is_scoped_and_pinned_until_removed(self):
-        raw = struct.pack(">HH", 2, 1) + bytes([120, 80, 60, 255, 1, 2, 3, 255])
+    def seed_image(self, source="upload", error=""):
+        with self.images.store.open(True) as db:
+            db.execute(
+                """INSERT INTO screenshots(site,url,captured,attempt,image,source,error)
+                   VALUES(1,?,?,?,?,?,?)""",
+                (URL, store.now(), store.now(), b"previous image", source, error),
+            )
 
-        def upload(content):
-            return self.c.post(IMAGE, data=content, content_type="application/octet-stream")
+    def test_screenshot_endpoint_is_read_only(self):
+        self.seed_image("browser")
+        raw = struct.pack(">HH", 1, 1) + bytes([120, 80, 60, 255])
+        response = self.c.post(IMAGE, data=raw, content_type="application/octet-stream")
+        self.assertEqual(response.status_code, 405)
+        self.assertEqual(self.c.get(IMAGE).data, b"previous image")
+        self.assertNotIn("uploaded", self.c.get(PREVIEW).json)
 
+    def test_old_upload_is_hidden_until_replaced_by_an_automatic_capture(self):
+        self.seed_image()
         self.available.return_value = False
-        self.assertEqual(upload(b"").status_code, 400)
-        self.assertEqual(upload(raw + b"extra").status_code, 400)
-        self.assertEqual(upload(struct.pack(">HH", 1601, 1) + bytes(1601 * 4)).status_code, 400)
-        self.assertEqual(self.c.post(IMAGE, json={}).status_code, 415)
-        self.assertTrue(upload(raw).json["uploaded"])
-        img = self.c.get(IMAGE)
-        self.assertEqual(img.mimetype, "image/png")
-        self.assertEqual(img.data[16:24], struct.pack(">II", 2, 1))
-        self.assertEqual(zlib.decompress(img.data[41:-16]), bytes([0, 120, 80, 60, 1, 2, 3]))
-        self.available.return_value = True
-        self.assertFalse(self.c.post(PREVIEW, json={"force": True}).json["eligible"])
-        self.render.assert_not_called()
-        self.assertFalse(self.c.post(PREVIEW, json={"blocked": False}).json["uploaded"])
+        self.assertIsNone(self.c.get(PREVIEW).json["captured"])
         self.assertEqual(self.c.get(IMAGE).status_code, 404)
-        self.c.post(PREVIEW, json={"blocked": True})
-        self.assertEqual(upload(raw).status_code, 400)
-        self.c.post(PREVIEW, json={"blocked": False})
-        self.c.post("/api/settings", json={"exclude": IP})
-        self.assertEqual(upload(raw).status_code, 400)
-        self.c.post("/api/settings", json={"exclude": "", "previews": False})
-        self.assertEqual(upload(raw).status_code, 400)
+        self.available.return_value = True
+        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        with self.images.lock:
+            self.assertEqual(self.c.get(IMAGE).data, self.render.return_value)
+        with self.images.store.open() as db:
+            self.assertEqual(db.execute("SELECT source FROM screenshots").fetchone()[0], "browser")
+
+    def test_old_upload_never_counts_as_manual_approval(self):
+        self.seed_image()
+        self.c.post("/api/settings", json={"screenshot_mode": "manual"})
+        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.render.assert_not_called()
+        self.assertTrue(self.c.post(PREVIEW, json={"force": True}).json["busy"])
+        with self.images.lock:
+            self.assertEqual(self.c.get(IMAGE).data, self.render.return_value)
+
+    def test_failed_capture_keeps_old_upload_hidden_and_throttles_retry(self):
+        self.seed_image()
+        self.render.side_effect = TimeoutError
+        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        with self.images.lock:
+            self.assertEqual(self.c.get(IMAGE).status_code, 404)
+            self.assertIn("Try again shortly", self.c.get(PREVIEW).json["error"])
+        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.render.assert_called_once()
+        with self.images.store.open() as db:
+            self.assertEqual(
+                db.execute("SELECT image FROM screenshots").fetchone()[0], b"previous image"
+            )
+
+    def test_cached_browser_image_and_old_diagnostic_survive_upgrade(self):
+        self.seed_image("legacy", "The page stayed blank or loading. Try again or save a screenshot.")
+        self.assertEqual(self.c.get(IMAGE).data, b"previous image")
+        self.assertEqual(
+            self.c.get(PREVIEW).json["error"], "The page stayed blank or loading. Try again shortly."
+        )

@@ -20,7 +20,6 @@ const paths={
  services:"M5 4h14v6H5zM5 14h14v6H5zM8 7h1M8 17h1",settings:"M3 6h10M17 6h4M3 18h4M11 18h10M15 4a2 2 0 1 0 .01 0M9 16a2 2 0 1 0 .01 0",
  logout:"M10 4H4v16h6M10 12h11m-4-4 4 4-4 4",
  plus:"M12 4v16M4 12h16", arrow:"M5 12h14m-5-5 5 5-5 5",
- upload:"M4 16v5h16v-5M12 16V3m-5 5 5-5 5 5",
  download:"M4 16v5h16v-5M12 3v13m-5-5 5 5 5-5",search:"M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5",
  star:"m12 2 3 6.6 7 .9-5 5 1.3 7L12 18l-6.3 3.5 1.3-7-5-5 7-.9Z",
  ban:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12",
@@ -98,7 +97,7 @@ async function api(path,data,file=false){
   const headers={"X-FrostScope":"1"},params={headers};
   if(data!==undefined){
     params.method="POST";
-    if(data instanceof FormData||data instanceof Blob)params.body=data;
+    if(data instanceof FormData)params.body=data;
     else {headers["Content-Type"]="application/json";params.body=JSON.stringify(data)}
   }
   let r=await fetch("/api/"+path,params);
