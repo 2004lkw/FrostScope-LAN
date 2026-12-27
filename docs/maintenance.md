@@ -12,11 +12,7 @@
 
 The Docker launcher verifies the signed application, version and runtime, then checks startup locally. If startup fails, it falls back to the previous version. After a successful install, **Roll back** returns to the previous application, keeps the current data and disables automatic installation.
 
-### Screenshot updates
-
-Starting with the [v0.10.0 screenshot image](installation.md#automatic-chromium-captures), **Update now**, automatic updates and rollback apply to compatible capture logic as well. The isolated screenshot service verifies the capture module separately for each distinct release. It uses the bundled capture if verification or compatibility checks fail. **Settings → Updates** shows the active capture version and the installed image. Updating dashboard features alone leaves cached images intact when the capture code is unchanged.
-
-The service keeps its network isolation. Neither container needs a Docker socket, registry password or Portainer token. Older services continue to use their bundled behavior until the one-time image change. Chromium, Playwright or runtime changes can require a new image. Follow the image tag shown in Settings and use the [image loader](installation.md#load-the-screenshot-service-from-github) to prepare the files.
+The signed release includes compatible screenshot changes. The isolated browser verifies the capture code and uses its built-in version if verification fails. Neither container needs access to the Docker socket. Settings warns you if a [new browser image](installation.md#automatic-chromium-captures) is needed.
 
 The app version can be newer than the image tag. Changes to the launcher, base runtime or dependencies require a new container image. In Portainer, import the matching archive for offline installs or pull the versioned registry image. Update the existing stack’s image tag and redeploy when idle. Keep the stack name, port and named volume.
 

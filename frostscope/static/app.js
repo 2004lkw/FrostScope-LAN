@@ -308,7 +308,7 @@ async function details(s){
   return `<a class="back" href="#${previous||"history"}">${icon("back")} Directory</a>
     <div class="heading"><div><h1>${esc(nameOf(s))}</h1>${s.label?`<p class="named">${esc(s.label)}</p>`:""}${endpoint(s,s.landing||s.url)}</div>${controls(s)}</div>
     <div class="split"><section class="panel"><div class="section">${badge(s)}${btn("recheck","Check now","scan","",s.id)}</div>
-      ${db.settings.previews?`<div class="shotBox" id="detailPicture" data-id="${s.id}"><small role="status">Loading preview…</small></div>`:""}
+      ${db.settings.previews?`<div class="shotBox" id="detailPicture" data-id="${s.id}"></div>`:""}
       ${reverseLabel(s)}<dl>${[["First seen",date(s.first)],["Last seen",date(s.last)],["Last checked",date(s.checked)],
       ["Last HTTP status",statusOf(s)+" · "+(s.landing_mime||s.mime||"No type")],...(s.landing?[["Original address",s.url],["Original response","HTTP "+s.code]]:[]),["Response time",s.latency==null?"Unknown":s.latency+" ms"],
       ["Successful checks",`${s.successes} of ${s.checks}`],["Scheduled",s.monitored&&db.settings.scheduled&&db.ready?"Yes":"No"]].map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
@@ -319,34 +319,29 @@ async function details(s){
       ${area("notes","Notes",s.notes,5)}<button class="primary">Save details</button></form></div>
     <section><h2>Site history</h2>${timeline(detail.events)}</section>`;
 }
-function screenshotUpdate(b){
-  if(!b?.connected)return "";
-  const version=`Screenshot service v${esc(b.version)}`;
-  const guide=`https://github.com/2004lkw/FrostScope-LAN/blob/v${esc(b.required)}/docs/installation.md#automatic-chromium-captures`;
+function updateWarning(b){
+  if(!b?.connected||!b.issue)return "";
   if(b.issue==="runtime"){
-    return `<div class="row wrap"><strong>${version}</strong><span class="pill missing">Image change needed</span></div>
-      <small>Use <code>browser-${esc(b.required)}</code> to receive screenshot updates with the dashboard.
-      <a href="${guide}" target="_blank" rel="noopener noreferrer">Update in Portainer ↗</a></small>`;
+    const guide=`https://github.com/2004lkw/FrostScope-LAN/blob/v${esc(b.required)}/docs/installation.md#automatic-chromium-captures`;
+    return `<p class="alert">Screenshots require Docker image <code>browser-${esc(b.required)}</code> for this release. <a href="${guide}" target="_blank" rel="noopener noreferrer">Installation guide ↗</a></p>`;
   }
-  if(b.issue)return `<p class="alert">Screenshot update failed verification. Using the version included with image v${esc(b.image)}.</p>`;
-  return `<div class="row wrap"><strong>${version}</strong><span class="pill online">Updates with dashboard</span></div>
-    <small>Chromium image v${esc(b.image)}${b.busy?" · Capture in progress":""}</small>`;
+  return `<p class="alert">Screenshot update failed verification. Using the version included with the browser image.</p>`;
 }
 function updatePanel(u){
-  const msg = u.restarting?"Restarting FrostScope…":u.message||(u.available?(u.compatible?"A signed update is available.":"This release needs a new Docker image. Import it in Portainer and keep your existing data volume."):u.latest?"Dashboard is up to date.":"Check GitHub for a new stable release.");
+  const msg = u.restarting?"Restarting FrostScope…":u.message||(u.available?(u.compatible?"A signed update is available.":"This release needs a new Docker image. Import it in Portainer and keep your existing data volume."):u.latest?"FrostScope is up to date.":"Check GitHub for a new stable release.");
   return `<div class="section"><h2>Updates</h2><a href="${esc(u.notes)}" target="_blank" rel="noopener noreferrer">Release notes ${icon("open",14)}</a></div>
   <div class="releaseInfo">${[["Installed","v"+u.current],["Latest",u.latest?"v"+u.latest:"—"],["Docker image","v"+u.base]].map(([t,v])=>`<div><small>${t}</small><strong>${esc(v)}</strong></div>`).join("")}</div>
   <p role="status" class="${u.message?"alert":""}">${esc(msg)}</p>
   ${u.message?'<a href="#logs/application">View application logs</a>':""}
   ${u.automatic&&u.retry_after?`<small>Automatic retry after ${esc(date(u.retry_after))}</small>`:""}
   ${u.failure?`<p class="alert">Version ${esc(u.failure)} failed its startup check. FrostScope recovered automatically. Automatic updates are paused.</p>`:""}
-  ${screenshotUpdate(u.browser)}
+  ${updateWarning(u.browser)}
   <small>Last checked ${esc(date(u.checked))}</small>
   <div class="row wrap">
   ${btn("update-check","Check for updates","sync")}
   ${u.enabled&&u.available&&u.compatible?btn("update-install","Update now","download","primary"):""}
   ${u.enabled&&u.previous?btn("update-rollback","Roll back to v"+u.previous,"history"):""}</div>
-  ${u.enabled?`<label class="toggle"><span>Automatic updates<small>Install signed dashboard and compatible screenshot updates daily when idle. Sign in again after a restart.</small></span><input type="checkbox" id="autoUpdate" ${u.automatic?"checked":""} ${u.failure?"disabled":""}></label>`:"<small>Install and rollback are available when using the Docker launcher.</small>"}`;
+  ${u.enabled?`<label class="toggle"><span>Automatic updates<small>Check daily and install signed updates when idle. Sign in again after a restart.</small></span><input type="checkbox" id="autoUpdate" ${u.automatic?"checked":""} ${u.failure?"disabled":""}></label>`:"<small>Install and rollback are available when using the Docker launcher.</small>"}`;
 }
 
 async function changeUpdate(action,value){
@@ -760,6 +755,10 @@ setInterval(async()=>{
     if(page==="settings"&&$("#updates")&&!asking&&JSON.stringify(old.updates)!==JSON.stringify(db.updates)){
       $("#updates").innerHTML=updatePanel(db.updates);
     }
+    if(page==="settings"&&$("#previewStatus")&&(db.savedScreenshots!==old.savedScreenshots||db.browser!==old.browser)){
+      $("#previewStatus").innerHTML=previewStatus();
+    }
+    if(page==="site"&&db.savedScreenshots!==old.savedScreenshots&&!$("#detailPicture")?.dataset.captured)loadDetailPicture();
     if(page==="logs")await refreshLogs();
   }catch(err){problem(err)}finally{polling=false}
 },1000);

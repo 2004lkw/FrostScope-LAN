@@ -98,6 +98,9 @@ def get(db, key, default=None):
 
 
 def put(db, key, value):
+    # Keep the automatic option readable by older releases on rollback.
+    if key == "settings" and value.get("screenshot_mode") == "scan":
+        value = dict(value, screenshot_mode="hover")
     # An older launcher must never treat a sub-minute interval as a zero-delay schedule.
     if key == "settings" and (value.get("interval") == 0 or value.get("schedule_mode") == "calendar"):
         value = dict(
@@ -114,6 +117,8 @@ def put(db, key, value):
 
 def settings(db):
     cfg = {**DEFAULTS, **get(db, "settings", {})}
+    if cfg["screenshot_mode"] == "hover":
+        cfg["screenshot_mode"] = "scan"
     cfg.update(cfg.pop("extended_schedule", {}))
     cfg["service_checks"] = catalog.configured(cfg)
     return cfg

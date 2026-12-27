@@ -123,7 +123,8 @@ export async function capture(chromium,client,url,pending,navigation){
         }
         if(!reply.data)return deny();
         if(doc)nav.origin=target.origin;
-        await session.send("Fetch.fulfillRequest",{requestId,responseCode:200,
+        const status=doc&&[400,404].includes(reply.status)?reply.status:200;
+        await session.send("Fetch.fulfillRequest",{requestId,responseCode:status,
           responseHeaders:[{name:"Content-Type",value:reply.mime}],body:reply.data});
       }catch{await deny()}
     });

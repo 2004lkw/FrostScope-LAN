@@ -226,6 +226,12 @@ def create(directory_path=None, password=None, scheduler=False):
                 pingInfo=reachability.diagnosis() if cfg["ping"] else None,
                 pluginBusy=plugin.lock.locked(),
                 browser=pictures.available(),
+                savedScreenshots=db.execute(
+                    """SELECT count(*) FROM screenshots p JOIN sites s ON s.id=p.site
+                    WHERE p.source IN ('browser','legacy') AND p.blocked=0
+                    AND p.captured IS NOT NULL AND p.image IS NOT NULL
+                    AND p.url=coalesce(nullif(s.landing,''),s.url)"""
+                ).fetchone()[0],
                 browserVersion=pictures.version,
                 browserNavigation=pictures.navigation,
                 addresses=len(addresses),
@@ -348,7 +354,7 @@ def create(directory_path=None, password=None, scheduler=False):
                 pictures.state(
                     db,
                     sid,
-                    start=request.method == "POST" and "blocked" not in data,
+                    start=data.get("force", False) and "blocked" not in data,
                     force=data.get("force", False),
                     block=data.get("blocked"),
                 )

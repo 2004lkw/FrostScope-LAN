@@ -3,6 +3,7 @@
 import base64
 import http.client
 import json
+import logging
 import re
 import socket
 import ssl
@@ -16,7 +17,7 @@ from typing import NamedTuple
 from urllib.parse import unquote, urljoin, urlsplit
 
 from . import probe, renderer, scope
-from .store import app_log, now, settings
+from .store import app_log, get, now, settings
 
 SOCKET = Path("/run/frostscope/browser.sock")
 MIB = 1024 * 1024
@@ -33,6 +34,8 @@ UNSAFE = re.compile(
 )
 TYPES = {"document", "script", "stylesheet", "font", "image", "fetch", "xhr"}
 MAX_DOCUMENTS = 9
+HTML = ("text/html", "application/xhtml+xml")
+ERROR_PAGES = (400, 404)
 BLOCKED = "The page tried to leave the permitted preview scope. Open the site directly."
 LOOP = "The page kept redirecting. No new screenshot was saved."
 
@@ -48,6 +51,18 @@ class BrowserBusy(CaptureError):
 class Redirect(NamedTuple):
     status: int
     location: str
+
+
+def page_status(site, navigation):
+    """Only known HTML pages and supported redirects can produce screenshots."""
+    code = site["landing_code"] or site["code"] or 0
+    mime = (site["landing_mime"] if site["landing"] else site["mime"]) or ""
+    if navigation and code in probe.REDIRECTS:
+        return code
+    if mime.lower() in HTML or (not mime and code == 200):
+        if code == 200 or code in ERROR_PAGES:
+            return code
+    return None
 
 
 @cache
@@ -250,7 +265,7 @@ def resource(root, url, kind):
     )
 
 
-def fetch(url, kind, timeout, auto_trust=False):
+def fetch(url, kind, timeout, auto_trust=False, expected_error=None):
     """Anonymous GET. No inherited cookies, redirects, proxy, auth or client headers."""
     u = urlsplit(url)
     host = str(scope.private(u.hostname))
@@ -282,14 +297,17 @@ def fetch(url, kind, timeout, auto_trust=False):
             if refresh and (match := re.fullmatch(r"\s*\d+\s*;\s*url\s*=\s*(.+)", refresh, re.I)):
                 return Redirect(302, match[1].strip().strip("\"'"))
         mime = res.getheader("Content-Type", "application/octet-stream").split(";")[0].strip().lower()
+        # Render a known HTML error page as-is. A transient error during a
+        # refresh must never replace a known working page or a static asset.
+        error_page = kind == "document" and res.status in ERROR_PAGES and res.status == expected_error
         if (
-            res.status != 200
+            (res.status != 200 and not error_page)
             or res.getheader("Content-Disposition", "").lower().split(";")[0].strip()
             not in ("", "inline")
             or not re.fullmatch(r"[\w.+-]+/[\w.+-]+", mime)
         ):
             return None
-        if (kind == "document") != (mime in ("text/html", "application/xhtml+xml")):
+        if (kind == "document") != (mime in HTML):
             return None
         limit = MAX_ASSET if kind in ("script", "stylesheet") else MAX_FILE
         data = res.read(limit + 1)
@@ -308,7 +326,7 @@ def fetch(url, kind, timeout, auto_trust=False):
                 mime = "application/javascript"
             elif kind == "stylesheet" and u.path.lower().endswith(".css"):
                 mime = "text/css"
-        return mime, data
+        return mime, data, res.status
     finally:
         conn.close()
 
@@ -351,9 +369,9 @@ def render(url, permitted, auto_trust=False, *, cfg):
                         return png
                     break
                 if msg.get("error") == "empty":
-                    raise CaptureError("The page stayed blank or loading. Try again shortly.")
+                    raise CaptureError("The page stayed blank or loading.")
                 if msg.get("error") == "busy":
-                    raise BrowserBusy("The screenshot service is busy. Try again shortly.")
+                    raise BrowserBusy("The screenshot service was busy.")
                 if msg.get("error") == "navigation":
                     raise CaptureError(BLOCKED)
                 if "error" in msg:
@@ -368,7 +386,13 @@ def render(url, permitted, auto_trust=False, *, cfg):
                 )
                 if allowed and total < 24 * MIB and permitted():
                     try:
-                        data = fetch(target, kind, max(0.1, min(5, end - time.monotonic())), auto_trust)
+                        data = fetch(
+                            target,
+                            kind,
+                            max(0.1, min(5, end - time.monotonic())),
+                            auto_trust,
+                            cfg.get("_page_status") if target == url else None,
+                        )
                     except ssl.SSLCertVerificationError as exc:
                         raise CaptureError(
                             "Certificate verification failed. Check the certificate or enable "
@@ -385,11 +409,11 @@ def render(url, permitted, auto_trust=False, *, cfg):
                         send(dict(reply, status=data.status, redirect=location))
                         continue
                     if data and total + len(data[1]) <= 24 * MIB:
-                        mime, raw = data
+                        mime, raw, status = data
                         total += len(raw)
-                        reply.update(mime=mime, data=base64.b64encode(raw).decode())
+                        reply.update(mime=mime, data=base64.b64encode(raw).decode(), status=status)
                 if document and "data" not in reply:
-                    raise CaptureError("The destination did not return HTML. Check the site again.")
+                    raise CaptureError("The destination did not return the expected HTML page.")
                 send(reply)
     raise ValueError("Page did not render.")
 
@@ -401,6 +425,9 @@ class Screenshots:
         self.lock = threading.Lock()
         self.busy = None
         self.generation = 0
+        self.started = now()
+        self.wake = threading.Event()
+        self.requests = {}
         self._disconnected()
 
     def _disconnected(self):
@@ -452,6 +479,8 @@ class Screenshots:
 
     def invalidate(self):
         self.generation += 1
+        self.requests.clear()
+        self.wake.set()
 
     def _save(self, db, sid, url, png, version):
         stamp = now()
@@ -468,7 +497,12 @@ class Screenshots:
             WHERE image IS NOT NULL AND site!=? ORDER BY captured,site""",
             (sid,),
         ).fetchall():
-            db.execute("DELETE FROM screenshots WHERE site=?", (r["site"],))
+            # Keep a marker so filling a full cache cannot cause an endless
+            # cycle of evictions and immediate recaptures in the same scan.
+            db.execute(
+                "UPDATE screenshots SET captured=NULL,image=NULL,attempt=?,error='' WHERE site=?",
+                (stamp, r["site"]),
+            )
             size -= r["size"]
             if size <= 96 * MIB:
                 return
@@ -492,62 +526,58 @@ class Screenshots:
         ).fetchone()
         blocked = bool(saved and saved["blocked"])
         valid = saved and url and saved["url"] == url and not blocked
-        # Only browser captures count as approval or a cache hit. A manually
-        # supplied image from an older release can be replaced on the next view.
+        # Only browser captures count as approval or a cache hit.
         source = saved["source"] if valid else ""
         ts = saved["captured"] if source in ("browser", "legacy") else None
         error = saved["error"] if valid else ""
         # Older cached errors suggested an action that no longer exists.
-        error = error.replace("Try again or save a screenshot.", "Try again shortly.")
+        error = re.sub(r" Try again (?:or save a screenshot|shortly)\.$", "", error)
         hours = cfg["screenshot_hours"]
-        connected = self.available()
+        # Reading a cached preview never waits for Chromium, even on a cold socket.
+        connected = self.available() if start else bool(self.version)
         revision = self.revision or self.version
         newer = ts and self.navigation and saved["renderer"] != revision
         due = not ts or bool(hours and (newer or source == "legacy" or now() - ts >= hours * 3600))
-        code = site["landing_code"] or site["code"] or 0
+        code = page_status(site, self.navigation)
         # A stored landing can be stale or omit a client-side route. Replay the
         # original browser redirect when the helper can follow every hop.
         entry = url
         if self.navigation and url and site["code"] in probe.REDIRECTS:
             entry = destination(dict(site, landing=""), cfg)
-        eligible = bool(
-            entry
-            and not blocked
-            and connected
-            and site["state"] == "online"
-            and (200 <= code < 300 or self.navigation and code in probe.REDIRECTS)
-        )
+        eligible = bool(entry and not blocked and connected and site["state"] == "online" and code)
         attempt = saved["attempt"] if ts or error else None
         wait = bool(attempt and now() - attempt < (10 if force else 120))
+        started = False
         if (
             start
             and not self.jobs.restarting
             and eligible
-            and (force or due and (ts or cfg["screenshot_mode"] == "hover"))
+            and (force or due and (ts or cfg["screenshot_mode"] == "scan"))
+            and not wait
         ):
-            if self.busy is None and not wait and self.lock.acquire(False):
+            if self.busy is None and self.lock.acquire(False):
                 try:
                     self.busy = sid
+                    self.requests.pop(sid, None)
+                    cfg["_page_status"] = code
                     threading.Thread(
                         target=self._run,
                         args=(sid, url, entry, self.generation, cfg, revision),
                         daemon=True,
                     ).start()
+                    started = True
                 except Exception:
                     self.busy = None
                     self.lock.release()
                     raise
-            elif self.busy != sid and (force or not ts):
-                error = (
-                    "Screenshot service busy. Try again shortly."
-                    if self.busy
-                    else "Wait briefly before trying again."
-                )
+            elif force and self.busy != sid:
+                self.requests[sid] = url
+                self.wake.set()
         return dict(
             captured=ts,
             browser=connected,
             error=error,
-            busy=self.busy == sid,
+            busy=started or self.busy == sid or sid in self.requests,
             blocked=blocked,
             eligible=eligible,
             allowed=bool(url),
@@ -560,26 +590,29 @@ class Screenshots:
 
         try:
             try:
-                for attempt in range(3):
+                for attempt in range(5):
                     if not permitted():
                         return
                     try:
                         png = render(entry, permitted, cfg["screenshot_auto_trust"], cfg=cfg)
                         break
                     except BrowserBusy:
-                        if attempt == 2:
+                        if attempt == 4:
                             raise
-                        time.sleep(0.4)
+                        time.sleep(0.25 * (attempt + 1))
             except CaptureError as exc:
                 png, error = None, str(exc)
             except Exception:
-                png, error = (
-                    None,
-                    "Chromium could not finish loading the page. Try again shortly.",
-                )
+                png, error = None, "Chromium could not finish loading the page."
             with self.store.open(True) as db:
                 row = db.execute("SELECT * FROM sites WHERE id=?", (sid,)).fetchone()
-                if not permitted() or not row or url != destination(row, settings(db)):
+                if (
+                    not permitted()
+                    or not row
+                    or row["state"] != "online"
+                    or url != destination(row, settings(db))
+                    or cfg["_page_status"] != page_status(row, self.navigation)
+                ):
                     return
                 db.execute("DELETE FROM screenshots WHERE site=? AND url!=?", (sid, url))
                 if png:
@@ -594,33 +627,78 @@ class Screenshots:
         finally:
             self.busy = None
             self.lock.release()
+            self.wake.set()
+
+    def start_next(self):
+        """Use committed website observations as the queue, including after a restart."""
+        if self.lock.locked() or self.jobs.restarting or not self.available():
+            return False
+        with self.jobs.lock, self.store.open() as db:
+            if self.lock.locked() or self.jobs.restarting:
+                return False
+            cfg = settings(db)
+            if not cfg["previews"] or cfg["screenshot_mode"] == "off":
+                return False
+            while self.requests:
+                sid = next(iter(self.requests))
+                expected = self.requests.pop(sid)
+                site = db.execute("SELECT * FROM sites WHERE id=?", (sid,)).fetchone()
+                if site and destination(site, cfg) == expected:
+                    if self.state(db, sid, start=True, force=True)["busy"]:
+                        return True
+            # Fill recently checked pages after an upgrade. With scheduling
+            # disabled, only new checks in this session can trigger captures.
+            since = self.started
+            if cfg["scheduled"] and get(db, "ready", False):
+                since = now() - 86400
+            hours = cfg["screenshot_hours"]
+            candidates = db.execute(
+                """SELECT s.id,s.ip,s.port,s.code,s.landing_code,s.landing,s.mime,s.landing_mime
+                FROM sites s LEFT JOIN screenshots p ON s.id=p.site
+                AND p.url=coalesce(nullif(s.landing,''),s.url)
+                WHERE s.state='online' AND s.checked>=?
+                AND (p.attempt IS NULL OR (p.source='upload' AND p.error='')
+                     OR (p.attempt<s.checked AND p.attempt<=?))
+                AND NOT EXISTS (SELECT 1 FROM screenshots b WHERE b.site=s.id AND b.blocked=1)
+                AND (? OR (p.captured IS NOT NULL AND p.source IN ('browser','legacy')))
+                AND (p.captured IS NULL OR p.source='upload' OR
+                     (? AND (p.captured<=? OR p.source='legacy' OR (? AND p.renderer!=?))))
+                ORDER BY coalesce(s.landing_code,s.code)>=400, p.captured IS NOT NULL,
+                         s.favorite DESC, coalesce(p.attempt,0), s.id""",
+                (
+                    since,
+                    now() - 120,
+                    cfg["screenshot_mode"] == "scan",
+                    hours,
+                    now() - 3600 * hours,
+                    self.navigation,
+                    self.revision or self.version,
+                ),
+            )
+            addresses = scope.ips(cfg["ranges"])
+            ports = scope.ports(cfg["ports"])
+            denied = scope.blocked(cfg["exclude"])
+            for site in candidates:
+                ip, port = site["ip"], site["port"]
+                if (
+                    ip in addresses
+                    and port in ports
+                    and (ip, None) not in denied
+                    and (ip, port) not in denied
+                    and page_status(site, self.navigation)
+                    and self.state(db, site["id"], start=True)["busy"]
+                ):
+                    return True
+        return False
 
     def schedule(self):
         def refresh():
             while True:
-                time.sleep(45)
+                self.wake.clear()
                 try:
-                    if self.busy or not self.available():
-                        continue
-                    with self.jobs.lock, self.store.open() as db:
-                        cfg = settings(db)
-                        if (
-                            not cfg["previews"]
-                            or not cfg["screenshot_hours"]
-                            or cfg["screenshot_mode"] == "off"
-                        ):
-                            continue
-                        candidates = db.execute(
-                            """SELECT p.site FROM screenshots p JOIN sites s ON p.site=s.id
-                            WHERE p.blocked=0 AND p.source IN ('browser','legacy')
-                            AND s.state='online' AND p.captured IS NOT NULL
-                            AND COALESCE(p.attempt,0)<? AND p.captured<? ORDER BY p.attempt""",
-                            (now() - 1800, now() - cfg["screenshot_hours"] * 3600),
-                        ).fetchall()
-                        for row in candidates:
-                            if self.state(db, row["site"], start=True)["busy"]:
-                                break
+                    self.start_next()
                 except Exception:
-                    continue
+                    logging.exception("Screenshot queue paused")
+                self.wake.wait(10)
 
         threading.Thread(target=refresh, daemon=True).start()

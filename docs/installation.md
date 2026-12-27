@@ -53,27 +53,27 @@ For a managed passphrase, mount a [Docker secret](https://docs.docker.com/compos
 
 ## Website screenshots
 
-Hover over a website, select the eye icon or open its details. With **Automatic on first view**, FrostScope takes the screenshot for you. Each preview shows when it was captured. **Text excerpt** means only text is available.
+With **Automatic during scans**, FrostScope saves screenshots of eligible pages in the background as website checks finish. Hover over a website, select the eye icon or open its details to see the saved image and capture date. The count under **Settings → Workspace → Website previews** shows how many images are saved.
 
 ### Automatic Chromium captures
 
 **Updating an existing service in Portainer**
 
-1. Install the dashboard update under **Settings → Updates**. If **Updates with dashboard** appears next to the screenshot service, compatible capture changes are already included. No stack change is needed.
+1. Use **Settings → Updates → Update now**. Continue with these steps only if Settings reports a browser image change.
 2. For an older service, [prepare its Docker image](#load-the-screenshot-service-from-github). In Portainer, edit the existing stack. Under `frostscope-browser` use `image: ghcr.io/2004lkw/frostscope-lan:browser-0.10.0` and `pull_policy: never` for a loaded image. Keep the dashboard image, ports, shared socket and data volume unchanged.
-3. Update the stack when idle and leave image re-pulling off. Check **Settings → Updates** for **Updates with dashboard** and **Chromium image v0.10.0**. Open a site's preview to verify a capture.
+3. Update the stack when idle and leave image re-pulling off. Check the saved screenshot count in **Settings → Workspace** after a scan.
 
 **New installations** can use [compose-browser.yaml](../compose-browser.yaml). To add screenshots to an existing dashboard, [back up the volume](maintenance.md#backups), update the dashboard, then copy the `frostscope-browser` service, the dashboard’s dependency and `frostscope-browser:/run/frostscope:ro` mount, and the browser volume declaration. Redeploy when idle.
 
-**Offline Docker hosts** can use [portainer-browser.yaml](../portainer-browser.yaml) and the [release archives](https://github.com/2004lkw/FrostScope-LAN/releases/tag/v0.10.0) for their architecture. An existing installation only needs the new `FrostScope-browser-ARCH.tar.gz` container image imported before step 3. Keep `pull_policy: never` for offline use.
+**Offline Docker hosts** can use [portainer-browser.yaml](../portainer-browser.yaml) and the [release archives](https://github.com/2004lkw/FrostScope-LAN/releases/tag/v0.10.1) for their architecture. An existing installation only needs the new `FrostScope-browser-ARCH.tar.gz` container image imported before step 3. Keep `pull_policy: never` for offline use.
 
 ### Load the screenshot service from GitHub
 
 If the host can pull from the GitHub registry, use `pull_policy: missing` and the image tag in step 2. Otherwise, run the following on the Docker host with Python 3.9+ and OpenSSL 3 or the Python `cryptography` package.
 
 ```sh
-curl -fsSL https://github.com/2004lkw/FrostScope-LAN/releases/download/v0.10.0/frostscope_images.py -o frostscope_images.py
-python3 frostscope_images.py 0.10.0 --apply
+curl -fsSL https://github.com/2004lkw/FrostScope-LAN/releases/download/v0.10.1/frostscope_images.py -o frostscope_images.py
+python3 frostscope_images.py 0.10.1 --apply
 ```
 
 The [image loader](../tools/frostscope_images.py) detects AMD64 or ARM64, verifies the signed release manifest, checks the download, and loads the screenshot image directly into Docker. Continue with step 2 above to activate it. It never restarts containers or edits the stack.
@@ -86,11 +86,11 @@ Each capture starts in a fresh, signed-out Chromium session. FrostScope follows 
 
 The isolated browser gets the page and permitted static files through the dashboard. It cannot use your cookies, enter credentials or submit forms. Sites that require external sign-in, session tokens, device API calls or external assets may look incomplete or have no preview.
 
-With **Approve per site**, select **Capture screenshot** to allow the first capture. With automatic refresh enabled, the next view can refresh an older capture after a service upgrade.
+**Approve per site** requires **Capture screenshot** before the first image is saved. **Disable for this site** removes the saved image and stops further captures. An HTML error page such as a 404 can have a screenshot. API responses and authentication prompts do not. See **Logs → Application** for failed captures.
 
 **Auto-trust certificates** is off by default. For a self-signed login page on a trusted network, enable it under **Settings → Workspace → Website previews**, save settings, then refresh the screenshot. This skips certificate and hostname verification for all HTTPS screenshots, including redirects to HTTPS. It does not install a certificate or change discovery, add-on or updater connections. Leave it off when you need to verify the site's identity.
 
-Automatic refresh runs every 24 hours for previously captured sites by default. Set **Refresh every (hours)** to 0 for manual refreshes. **Excerpts only** clears saved images. Turning previews off clears images and excerpts. Images share a 96 MiB limit and are included in database backups.
+By default, the next website check after 24 hours refreshes the image. Set **Refresh after (hours)** to 0 for manual refreshes. **Excerpts only** clears saved images. Turning previews off clears images and excerpts. Images share a 96 MiB limit and are included in database backups.
 
 ## Ping permission
 

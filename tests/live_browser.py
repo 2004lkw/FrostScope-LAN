@@ -64,6 +64,7 @@ class Page(BaseHTTPRequestHandler):
             ),
             "/signin/login.css": ("text/css", b"html.login {background:rgb(66, 177, 238)}"),
             "/blocked": ("text/html", b'<body>Start<script>location.replace("/logout")</script>'),
+            "/missing": ("text/html", b'<body style="background:rgb(62,83,170)">Not found</body>'),
             "/": (
                 "text/html",
                 b'<link href="/screen.css" rel="stylesheet"><body>Example<script src="/app.js"></script><img src="/api/delete.png"></body>',
@@ -92,7 +93,7 @@ class Page(BaseHTTPRequestHandler):
                 b"document.documentElement.className='captured';fetch('/change',{method:'POST'})",
             ),
         }[self.path]
-        self.send_response(200)
+        self.send_response(404 if self.path == "/missing" else 200)
         self.send_header("Content-Type", kind)
         self.send_header("Set-Cookie", "test=must-not-return")
         self.end_headers()
@@ -127,7 +128,9 @@ with ThreadingHTTPServer((ip, 0), Page) as server, tempfile.TemporaryDirectory()
     c = app.test_client()
     c.environ_base["HTTP_X_FROSTSCOPE"] = "1"
     assert c.post("/api/login", json={"password": "local-test-password"}).status_code == 200
-    assert c.post("/api/sites/1/preview", json={}).json["busy"]
+    assert not c.get("/api/sites/1/preview").json["busy"]
+    assert not hits
+    assert pics.start_next()
     with pics.lock:
         info = c.get("/api/sites/1/preview").json
     if not info["captured"]:
@@ -138,10 +141,19 @@ with ThreadingHTTPServer((ip, 0), Page) as server, tempfile.TemporaryDirectory()
     assert not screenshots.blank_image(png)
     assert corner(png) == bytes([37, 136, 200])
     assert sorted(hits) == ["/", "/app.js", "/screen.css"], hits
+    assert not pics.start_next()
+    hits.clear()
+    with pics.store.open(True) as db:
+        db.execute("UPDATE sites SET url=?,code=404", (url + "missing",))
+    assert pics.start_next()
+    with pics.lock:
+        assert corner(c.get("/api/sites/1/screenshot").data) == bytes([62, 83, 170]), hits
+    assert hits == ["/missing"], hits
+    print("The queue captured a known HTML error page without a preview request.")
     hits.clear()
     with pics.store.open(True) as db:
         db.execute("UPDATE sites SET url=?,code=301", (url + "begin",))
-    assert c.post("/api/sites/1/preview", json={}).json["busy"]
+    assert pics.start_next()
     with pics.lock:
         info = c.get("/api/sites/1/preview").json
     assert info["captured"] and not info["error"], (info, hits)
@@ -241,7 +253,7 @@ with (
     assert c.post("/api/login", json={"password": "test-image-capture"}).status_code == 200
     preview = "/api/sites/1/preview"
     hits.clear()
-    assert c.post(preview, json={}).json["busy"]
+    assert pics.start_next()
     with pics.lock:
         status = c.get(preview).json
     assert (

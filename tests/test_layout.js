@@ -176,29 +176,35 @@ test("an open name editor defers live updates and Escape cancels without leaving
 test("website previews use browser captures and refresh without file controls",async()=>{
   const {app,elements}=dashboard();
   vm.runInContext(readFileSync("frostscope/static/previews.js","utf8"),app);
-  const settings={previews:true,screenshot_mode:"hover",screenshot_hours:24};
+  const settings={previews:true,screenshot_mode:"scan",screenshot_hours:24};
   const site={id:7,title:"Sample",state:"online"};
   const photo={captured:1750000000,allowed:true,eligible:true,browser:true};
-  app.fixture={sites:[site],settings,browser:true,browserVersion:"0.9.0",browserNavigation:true};
+  app.fixture={sites:[site],settings,browser:true,savedScreenshots:12};
   vm.runInContext("db=fixture",app);
   const saved=app.picture(site,photo);
   const first=app.picture(site,{...photo,captured:null});
   const unavailable=app.picture(site,{allowed:true,browser:false});
   assert.match(saved,/Refresh screenshot/);
   assert.match(saved,/Captured · /);
-  assert.match(app.previewSettings(settings),/Automatic on first view/);
-  assert.doesNotMatch(app.previewSettings(settings),/Update service/);
-  app.fixture.browserNavigation=false;
-  assert.match(app.previewSettings(settings),/Update service to follow redirects/);
+  assert.match(app.previewSettings(settings),/Automatic during scans/);
+  assert.match(app.previewSettings(settings),/12 screenshots saved/);
+  assert.doesNotMatch(app.previewSettings(settings),/Update service|first view/);
   assert.match(first,/Capture screenshot/);
-  assert.match(unavailable,/Screenshot service unavailable/);
+  const pending=app.picture(site,{...photo,captured:null,busy:true,error:"Try again shortly."},true);
+  const refreshing=app.picture(site,{...photo,busy:true,error:"Try again shortly."},true);
+  assert.match(unavailable,/current or next scan completes/);
+  assert.match(pending,/current or next scan completes/);
+  assert.match(refreshing,/<img /);
+  assert.doesNotMatch(pending+unavailable+refreshing,/try again|service unavailable|rendering|refreshing|wait/i);
   assert.doesNotMatch(saved+first+unavailable+app.previewSettings(settings),/upload|type="file"|save screenshot|replace screenshot/i);
   const calls=[];
   const box=elements["#detailPicture"]={isConnected:true,dataset:{id:"7"}};
-  app.api=async(path,data)=>{calls.push({path,force:data?.force});return photo;};
+  app.api=async(path,data)=>{calls.push({path,force:data?.force});if(!data?.force)assert.equal(data,undefined);return photo;};
+  await app.loadPicture(site,{isConnected:true,dataset:{},id:"hoverPicture"},undefined,()=>true);
   app.loadDetailPicture();
   await app.shotAction("shot-refresh","7");
   assert.deepEqual(calls,[
+    {path:"sites/7/preview",force:undefined},
     {path:"sites/7/preview",force:undefined},
     {path:"sites/7/preview",force:true}
   ]);
@@ -239,18 +245,19 @@ test("updating a subnet keeps the same button, keyboard tab stop and address hin
   assert.equal(app.refreshNetworkMap(),false);
 });
 
-test("settings distinguish dashboard, bundled image and compatible screenshot upgrades",()=>{
+test("one update action for FrostScope with warnings only for actual runtime problems",()=>{
   const {app}=dashboard();
   const browser={connected:true,image:"0.10.0",version:"0.11.2",required:"0.10.0",managed:true};
   const u={current:"0.11.2",latest:"0.11.2",enabled:true,base:"0.9.0",browser};
   const ok=app.updatePanel(u);
-  assert.match(ok,/Screenshot service v0.11.2/);
-  assert.match(ok,/Chromium image v0.10.0/);
-  assert.match(ok,/Updates with dashboard/);
+  assert.doesNotMatch(ok,/Screenshot|Chromium|Updates with dashboard/i);
+  const upgrading=app.updatePanel({...u,available:true,compatible:true});
+  assert.equal(upgrading.match(/data-do="update-install"/g).length,1);
+  assert.doesNotMatch(upgrading,/Screenshot|Chromium/i);
   browser.issue="runtime";
   const stale=app.updatePanel(u);
   assert.match(stale,/browser-0.10.0/);
-  assert.match(stale,/Update in Portainer/);
+  assert.match(stale,/Installation guide/);
   assert.doesNotMatch(stale,/Updates with dashboard|You’re up to date/);
   browser.issue="signature";
   assert.match(app.updatePanel(u),/failed verification/);

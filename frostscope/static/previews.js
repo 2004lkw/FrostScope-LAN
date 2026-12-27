@@ -1,24 +1,26 @@
 "use strict";
 
 let previewKey=0,previewLeave;
-const canCapture=()=>db.settings.previews && db.settings.screenshot_mode!=="off" && db.browser;
 const shotURL=(s,v)=>`/api/sites/${s.id}/screenshot?t=${v}`;
 const delayPreview=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
 const browserGuide="https://github.com/2004lkw/FrostScope-LAN/blob/main/docs/installation.md#website-screenshots";
+function previewStatus(){
+  if(!db.settings.previews||db.settings.screenshot_mode==="off")return "";
+  const count=db.savedScreenshots||0;
+  const saved=`<small>${num(count)} screenshot${count===1?"":"s"} saved</small>`;
+  if(!db.browser)return `${saved}<a href="${browserGuide}" target="_blank" rel="noopener noreferrer">Set up screenshots ↗</a>`;
+  return saved;
+}
 function previewSettings(c){
-  const connected=db.browser?`Screenshot service · v${esc(db.browserVersion)}`:"Screenshot service unavailable";
-  const legacy=db.browser&&!db.browserNavigation;
-  const needsImage=db.browser&&db.updates?.browser?.issue==="runtime";
-  return `${toggle("previews","Website previews","Show previews on hover and on the website details page. Turning this off clears saved previews.")}
-    <div class="shotOptions"><div class="row wrap"><span class="pill ${db.browser?"online":""}">${connected}</span>
-    ${!db.browser||legacy||needsImage?`<a href="${browserGuide}" target="_blank" rel="noopener noreferrer">${legacy?"Update service to follow redirects":needsImage?"Enable service updates":"Set up automatic screenshots"} ↗</a>`:""}</div>
+  return `${toggle("previews","Website previews","Show saved previews on hover and in website details. Turning this off clears saved previews.")}
+    <div class="shotOptions"><div class="row wrap" id="previewStatus">${previewStatus()}</div>
     <div class="pair"><label>Screenshots<select name="screenshot_mode">
-      ${opt("hover","Automatic on first view",c.screenshot_mode)}${opt("manual","Approve per site",c.screenshot_mode)}${opt("off","Excerpts only",c.screenshot_mode)}
+      ${opt("scan","Automatic during scans",c.screenshot_mode)}${opt("manual","Approve per site",c.screenshot_mode)}${opt("off","Excerpts only",c.screenshot_mode)}
     </select></label>
-    <label>Refresh every (hours)<input type="number" min="0" max="720" name="screenshot_hours" value="${c.screenshot_hours}" required></label></div>
+    <label>Refresh after (hours)<input type="number" min="0" max="720" name="screenshot_hours" value="${c.screenshot_hours}" required></label></div>
     ${toggle("screenshot_auto_trust","Auto-trust certificates","Skip HTTPS certificate verification for all screenshots. Enable only on a trusted network.")}
-    <small>Set 0 to refresh only on request. Excerpts only clears all images.</small></div>`;
+    <small>Set 0 to refresh saved images only on request. Excerpts only clears all images.</small></div>`;
 }
 
 function textPreview(doc){
@@ -30,29 +32,26 @@ function textPreview(doc){
 }
 
 function pictureStatus(s,p){
-  if(p.busy)return p.captured?"Refreshing screenshot…":"Rendering screenshot…";
   if(p.blocked)return "Screenshots disabled for this site";
-  if(p.error)return p.error;
-  if(p.captured)return "";
-  if(db.settings.screenshot_mode==="off")return "Screenshots are off";
+  if(p.captured||db.settings.screenshot_mode==="off")return "";
   if(!p.allowed)return "This address is outside the allowed preview scope.";
-  if(!p.browser)return "Screenshot service unavailable.";
   if(s.state!=="online")return "Offline · No saved screenshot";
-  if(!p.eligible)return `HTTP ${s.landing_code||s.code||"unknown"} · No screenshot available`;
-  return "Ready to capture";
+  if(db.settings.screenshot_mode==="manual")return "No saved screenshot";
+  if(p.browser&&!p.eligible)return `HTTP ${s.landing_code||s.code||"unknown"} · No screenshot available`;
+  return "Not available until the current or next scan completes.";
 }
 
 function picture(s,p,compact=false){
   const image=p.captured?`<button class="shotImage" type="button" data-do="shot-open" data-id="${s.id}" aria-label="Enlarge screenshot">
     <img src="${shotURL(s,p.captured)}" alt="${esc(nameOf(s))}"><span>${icon("open",14)} Enlarge</span></button>`:
-    p.busy||p.blocked?"":textPreview(p.excerpt);
+    !p.blocked&&(db.settings.screenshot_mode==="off"||!p.browser)?textPreview(p.excerpt):"";
   const status=pictureStatus(s,p);
-  const tools=compact||!p.allowed||p.busy?"":`<div class="row wrap shotTools">
-    ${p.eligible?btn("shot-refresh",p.captured?"Refresh screenshot":"Capture screenshot","sync","",s.id):""}
+  const tools=compact||!p.allowed?"":`<div class="row wrap shotTools">
+    ${p.eligible&&!p.busy?btn("shot-refresh",p.captured?"Refresh screenshot":"Capture screenshot","sync","",s.id):""}
     ${btn(p.blocked?"shot-allow":"shot-block",p.blocked?"Allow screenshots":"Disable for this site",null,"quiet",s.id)}</div>`;
   const source=p.error||s.state!=="online"?"Last successful capture":"Captured";
   return `${image}${p.captured?`<small class="shotDate">${source} · ${esc(date(p.captured))}</small>`:""}
-    ${status?`<small role="status" class="${p.error?"missing":""}">${esc(status)}</small>`:""}${tools}`;
+    ${status?`<small role="status">${esc(status)}</small>`:""}${tools}`;
 }
 
 async function loadPicture(s,box,action,check,after){
@@ -65,7 +64,7 @@ async function loadPicture(s,box,action,check,after){
       box.innerHTML=picture(s,p,box.id==="hoverPicture");
       after?.();
     }
-    if(!p.busy)return;
+    if(!p.busy||!action?.force)return;
     await delayPreview(800);
     if(!box.isConnected || !check())return;
     data=undefined;
@@ -86,7 +85,7 @@ async function showPreview(link){
     <div class="mono">${esc(addressOf(s))} · HTTP ${statusOf(s)}${s.latency!=null?` · ${s.latency} ms`:""}</div>
     ${reverseLabel(s)}<small>Last seen ${esc(date(s.last))}</small>`;
   const active=()=>key===previewKey&&link.isConnected;
-  await loadPicture(s,$("#hoverPicture"),canCapture()?{}:undefined,active,()=>{
+  await loadPicture(s,$("#hoverPicture"),undefined,active,()=>{
     tip.hidden=false;
     const b=link.getBoundingClientRect();
     tip.style.left=Math.max(8,Math.min(b.left,innerWidth-tip.offsetWidth-12))+"px";
@@ -117,7 +116,7 @@ function loadDetailPicture(){
   const box=$("#detailPicture");
   if(box){
     const site=find(box.dataset.id);
-    loadPicture(site,box,canCapture()?{}:undefined,()=>box.isConnected).catch(problem);
+    loadPicture(site,box,undefined,()=>box.isConnected).catch(problem);
   }
 }
 async function shotAction(op,id){
@@ -130,7 +129,7 @@ async function shotAction(op,id){
   if(!box)return;
   if(op==="shot-block"&&box.dataset.captured&&!confirm("Disable screenshots and remove the saved image for this site?"))return;
   const action=op==="shot-refresh"?{force:true}:op==="shot-block"?{blocked:true}:
-    op==="shot-allow"?{blocked:false}:op==="shot-view"&&canCapture()?{}:undefined;
+    op==="shot-allow"?{blocked:false}:undefined;
   await loadPicture(s,box,action,()=>box.isConnected && (box.id!=="largePicture"||$("#modal").open));
   if($("#modal").open&&$("#detailPicture")?.dataset.id===String(s.id))loadPicture(s,$("#detailPicture"),undefined,()=>true).catch(problem);
 }

@@ -1,6 +1,7 @@
 import gzip
 import struct
 import tempfile
+import threading
 import unittest
 import zlib
 from unittest.mock import patch
@@ -114,6 +115,134 @@ class BrowserTests(unittest.TestCase):
         )
         self.available = self.enterContext(patch.object(self.images, "available", return_value=True))
 
+    def add_site(self, last, code=200, mime="text/html"):
+        ip = f"192.168.50.{last}"
+        with self.images.store.open(True) as db:
+            store.record(
+                db, ip, 80, dict(url=f"http://{ip}/", title="Fixture", code=code, mime=mime), None, 2
+            )
+            return db.execute("SELECT id FROM sites WHERE ip=?", (ip,)).fetchone()[0]
+
+    def drain(self, limit):
+        for _ in range(limit):
+            self.assertTrue(self.images.start_next())
+            with self.images.lock:
+                pass
+        self.assertFalse(self.images.start_next())
+
+    def test_reading_a_preview_never_starts_or_waits_for_a_browser(self):
+        self.assertIsNone(self.c.get(PREVIEW).json["captured"])
+        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertEqual(self.c.get(IMAGE).status_code, 404)
+        self.available.assert_not_called()
+        self.render.assert_not_called()
+        self.drain(1)
+        self.available.return_value = False
+        self.assertEqual(self.c.get(IMAGE).data, self.render.return_value)
+        self.assertEqual(self.c.get("/api/state").json["savedScreenshots"], 1)
+        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.render.assert_called_once()
+
+    def test_recover_recent_checks_on_upgrade_and_honor_approval(self):
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE sites SET checked=checked-600")
+        self.assertFalse(self.images.start_next())
+        with self.images.store.open(True) as db:
+            store.put(db, "ready", True)
+            store.put(db, "settings", dict(scheduled=True, screenshot_mode="hover"))
+            self.assertEqual(store.settings(db)["screenshot_mode"], "scan")
+        self.c.post("/api/settings", json={"screenshot_mode": "manual"})
+        self.assertFalse(self.images.start_next())
+        self.c.post("/api/settings", json={"screenshot_mode": "scan", "screenshot_hours": 0})
+        self.drain(1)
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE screenshots SET captured=1,attempt=1")
+        self.drain(0)
+        self.render.assert_called_once()
+        self.c.post("/api/settings", json={"screenshot_mode": "manual", "screenshot_hours": 1})
+        self.drain(1)
+        self.c.post("/api/settings", json={"screenshot_mode": "off"})
+        self.drain(0)
+        self.assertEqual(self.c.get(IMAGE).status_code, 404)
+
+    def test_capture_batch_skips_blocked_non_html_offline_and_out_of_scope(self):
+        self.add_site(4, 401)
+        self.add_site(5, 200, "text/xml")
+        self.add_site(6, 404, "application/json")
+        self.add_site(7, 404)
+        self.add_site(8, 400)
+        self.add_site(9)
+        self.add_site(10)
+        self.add_site(11)
+        self.add_site(12)
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE sites SET state='offline' WHERE ip LIKE '%.9'")
+            db.execute("UPDATE sites SET state='historical' WHERE ip LIKE '%.10'")
+        self.c.post(PREVIEW, json={"blocked": True})
+        self.c.post(
+            "/api/settings", json={"exclude": "192.168.50.11", "ranges": "192.168.50.3-192.168.50.11"}
+        )
+        self.drain(2)
+        self.assertEqual(
+            [c.args[0] for c in self.render.call_args_list],
+            ["http://192.168.50.7/", "http://192.168.50.8/"],
+        )
+        self.assertEqual(self.c.get("/api/state").json["savedScreenshots"], 2)
+
+    def test_one_failure_does_not_hold_up_other_pages_or_retry_without_a_check(self):
+        self.add_site(4)
+        self.render.side_effect = [TimeoutError, b"second", b"recovered"]
+        self.drain(2)
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE screenshots SET attempt=attempt-200 WHERE site=1")
+            db.execute("UPDATE sites SET checked=checked-300 WHERE id=1")
+        self.images.started -= 600
+        self.drain(0)
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE sites SET checked=? WHERE id=1", (store.now(),))
+        self.drain(1)
+        self.assertEqual(self.c.get(IMAGE).data, b"recovered")
+
+    def test_manual_request_while_busy_is_prioritized_once(self):
+        self.add_site(4)
+        sid = self.add_site(5)
+        gate = threading.Event()
+        self.render.side_effect = lambda *a, **kw: gate.wait(5) and b"ok"
+        try:
+            self.assertTrue(self.images.start_next())
+            for _ in range(2):
+                start = self.c.post(f"/api/sites/{sid}/preview", json={"force": True}).json
+                self.assertTrue(start["busy"])
+                self.assertFalse(start["error"])
+            self.assertFalse(self.images.start_next())
+        finally:
+            gate.set()
+        with self.images.lock:
+            pass
+        self.drain(2)
+        self.assertEqual(
+            [c.args[0] for c in self.render.call_args_list],
+            [URL, "http://192.168.50.5/", "http://192.168.50.4/"],
+        )
+
+    def test_image_limit_does_not_create_an_infinite_recapture_loop(self):
+        self.add_site(4)
+        with patch.object(screenshots, "MIB", 1):
+            self.render.return_value = b"x" * 60
+            self.drain(2)
+        self.assertEqual(self.c.get("/api/state").json["savedScreenshots"], 1)
+
+    def test_error_html_must_match_the_observed_status(self):
+        with patch.object(screenshots.http.client, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 404
+            response.getheader.side_effect = {"Content-Type": "text/html"}.get
+            response.read.return_value = b"<h1>Missing</h1>"
+            self.assertIsNone(screenshots.fetch(URL, "document", 1))
+            self.assertIsNone(screenshots.fetch(URL, "document", 1, expected_error=400))
+            self.assertIsNone(screenshots.fetch(URL, "script", 1, expected_error=404))
+            self.assertEqual(screenshots.fetch(URL, "document", 1, expected_error=404)[2], 404)
+
     def test_same_origin_static_assets_only(self):
         self.assertTrue(screenshots.resource(URL, URL, "document"))
         self.assertTrue(screenshots.resource(URL, URL + "assets/app.min.js?v=3", "script"))
@@ -147,7 +276,7 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(self.c.post(PREVIEW, json={}).json["excerpt"], "<p>Test</p>")
         self.available.return_value = True
         self.c.post("/api/settings", json={"screenshot_mode": "manual"})
-        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertFalse(self.images.start_next())
         self.render.assert_not_called()
         self.assertTrue(self.c.post(PREVIEW, json={"force": True}).json["busy"])
         with self.images.lock:
@@ -158,7 +287,7 @@ class BrowserTests(unittest.TestCase):
         self.assertFalse(self.c.post(PREVIEW, json={"force": True}).json["busy"])
 
     def test_cache_offline_and_exclusions(self):
-        self.c.post(PREVIEW, json={})
+        self.assertTrue(self.images.start_next())
         with self.images.lock:
             self.assertTrue(self.c.get(PREVIEW).json["captured"])
         self.c.post(PREVIEW, json={})
@@ -209,7 +338,7 @@ class BrowserTests(unittest.TestCase):
         with self.images.store.open(True) as db:
             db.execute("UPDATE sites SET code=302,landing=?,landing_code=200", (landing,))
         self.render.side_effect = screenshots.CaptureError("Certificate verification failed.")
-        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertTrue(self.images.start_next())
         with self.images.lock:
             self.assertIn("Certificate verification", self.c.get(PREVIEW).json["error"])
         self.assertIs(self.render.call_args.args[-1], False)
@@ -227,15 +356,15 @@ class BrowserTests(unittest.TestCase):
     def test_http_page_redirecting_to_https_can_retry_immediately_after_trust_change(self):
         self.images.navigation = True
         self.render.side_effect = screenshots.CaptureError("Certificate verification failed.")
-        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertTrue(self.images.start_next())
         with self.images.lock:
             self.assertIn("Certificate", self.c.get(PREVIEW).json["error"])
-        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertFalse(self.images.start_next())
         self.render.side_effect = None
         self.assertEqual(
             self.c.post("/api/settings", json={"screenshot_auto_trust": True}).status_code, 200
         )
-        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertTrue(self.images.start_next())
         with self.images.lock:
             self.assertEqual(self.c.get(IMAGE).data, self.render.return_value)
         self.assertIs(self.render.call_args.args[-1], True)
@@ -311,27 +440,27 @@ class BrowserTests(unittest.TestCase):
         with self.images.store.open(True) as db:
             db.execute("UPDATE screenshots SET attempt=0")
         self.c.post("/api/settings", json={"screenshot_hours": 0})
-        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertFalse(self.images.start_next())
         self.c.post("/api/settings", json={"screenshot_hours": 24})
-        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertTrue(self.images.start_next())
         with self.images.lock:
             self.assertEqual(self.c.get(IMAGE).data, self.render.return_value)
         with self.images.store.open(True) as db:
             db.execute("UPDATE screenshots SET attempt=0")
-        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertFalse(self.images.start_next())
         self.render.assert_called_once()
 
     def test_new_helper_can_replay_a_redirect_with_or_without_a_saved_landing(self):
         with self.images.store.open(True) as db:
             db.execute("UPDATE sites SET code=301")
-        self.assertFalse(self.c.post(PREVIEW, json={}).json["eligible"])
+        self.assertFalse(self.images.start_next())
         self.images.navigation = True
-        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertTrue(self.images.start_next())
         with self.images.lock:
             self.assertEqual(self.render.call_args.args[0], URL)
         with self.images.store.open(True) as db:
             db.execute("UPDATE sites SET landing=?,landing_code=200", (URL + "old",))
-        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertTrue(self.images.start_next())
         with self.images.lock:
             self.assertEqual(self.render.call_args.args[0], URL)
         self.assertEqual(self.render.call_count, 2)
@@ -342,7 +471,7 @@ class BrowserTests(unittest.TestCase):
         self.assertIsNone(self.c.get(PREVIEW).json["captured"])
         self.assertEqual(self.c.get(IMAGE).status_code, 404)
         self.available.return_value = True
-        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertTrue(self.images.start_next())
         with self.images.lock:
             self.assertEqual(self.c.get(IMAGE).data, self.render.return_value)
         with self.images.store.open() as db:
@@ -351,7 +480,7 @@ class BrowserTests(unittest.TestCase):
     def test_old_upload_never_counts_as_manual_approval(self):
         self.seed_image()
         self.c.post("/api/settings", json={"screenshot_mode": "manual"})
-        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertFalse(self.images.start_next())
         self.render.assert_not_called()
         self.assertTrue(self.c.post(PREVIEW, json={"force": True}).json["busy"])
         with self.images.lock:
@@ -360,11 +489,11 @@ class BrowserTests(unittest.TestCase):
     def test_failed_capture_keeps_old_upload_hidden_and_throttles_retry(self):
         self.seed_image()
         self.render.side_effect = TimeoutError
-        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        self.assertTrue(self.images.start_next())
         with self.images.lock:
             self.assertEqual(self.c.get(IMAGE).status_code, 404)
-            self.assertIn("Try again shortly", self.c.get(PREVIEW).json["error"])
-        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+            self.assertIn("could not finish", self.c.get(PREVIEW).json["error"])
+        self.assertFalse(self.images.start_next())
         self.render.assert_called_once()
         with self.images.store.open() as db:
             self.assertEqual(
@@ -374,6 +503,4 @@ class BrowserTests(unittest.TestCase):
     def test_cached_browser_image_and_old_diagnostic_survive_upgrade(self):
         self.seed_image("legacy", "The page stayed blank or loading. Try again or save a screenshot.")
         self.assertEqual(self.c.get(IMAGE).data, b"previous image")
-        self.assertEqual(
-            self.c.get(PREVIEW).json["error"], "The page stayed blank or loading. Try again shortly."
-        )
+        self.assertEqual(self.c.get(PREVIEW).json["error"], "The page stayed blank or loading.")

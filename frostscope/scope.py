@@ -20,7 +20,7 @@ DEFAULTS = {
     "scheduled": True,
     "homepage": True,
     "previews": True,
-    "screenshot_mode": "hover",
+    "screenshot_mode": "scan",
     "screenshot_hours": 24,
     "screenshot_auto_trust": False,
     "pihole": False,
@@ -109,7 +109,9 @@ def blocked(value):
 
 
 def validate(cfg):
-    if cfg.get("screenshot_mode") not in ("hover", "manual", "off"):
+    if cfg.get("screenshot_mode") == "hover":
+        cfg = dict(cfg, screenshot_mode="scan")
+    if cfg.get("screenshot_mode") not in ("scan", "manual", "off"):
         raise ValueError("Choose a screenshot mode.")
     for k, v in DEFAULTS.items():
         if type(cfg.get(k)) is not type(v):
