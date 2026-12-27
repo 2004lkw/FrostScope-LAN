@@ -27,7 +27,9 @@ Open **Settings → Schedule**. Disable **Automatic scans** for manual operation
 
 ## Websites and all-time history
 
-**Websites** lists detected pages. In the list, select **Add name** or an existing name to edit it in place. Save with the checkmark or Enter. Escape cancels. The detected title stays visible. Use **Named** and **Needs a name** to filter the list. The information button opens the timeline, notes, [preview](installation.md#website-screenshots) and individual check. Site links open in new tabs.
+Under **Full network**, choose **Websites** for web responses or **Services** for port checks. Services appears when enabled in Settings.
+
+In Websites, select **Add name** or an existing name to edit it in place. Save with the checkmark or Enter. Escape cancels. The detected title stays visible. Use **Named** and **Needs a name** to filter the list. The information button opens the timeline, notes, [preview](installation.md#website-screenshots) and individual check. Site links open in new tabs. The back arrow returns to the view where you opened the website, including your position on the Network map.
 
 **Online** means the site sent a web response, including a redirect, error or sign-in challenge. Use **Pages & sign-ins** to narrow the list. A failed check marks a site **Missed**. Two consecutive misses mark it **Offline** by default. **All-time seen** retains offline and excluded sites. Checks of other sites do not count as misses.
 

@@ -173,6 +173,65 @@ test("an open name editor defers live updates and Escape cancels without leaving
   assert.equal(draws,1);
 });
 
+test("website details return to the original subnet, scroll position and focus view",async()=>{
+  const {app,classes,elements}=dashboard();
+  app.location={hash:"#site/7"};
+  const root=elements["#page"]={querySelectorAll:()=>[],querySelector:()=>null};
+  app.window.scrollY=460;
+  app.window.scrollTo=(_,y)=>{app.window.scrollY=y};
+  app.sidebar=app.hidePreview=app.loadDetailPicture=()=>{};
+  app.api=async path=>path==="network"?[{ip:"192.0.2.7",web:[],services:[]}]:{events:[],recent:[]};
+  app.networkView=()=>"map";
+  const cell=elements['.addressCell[data-id="192.0.2.7"]']={focus(){this.focused=true}};
+  classes.add("networkFocus");
+  vm.runInContext('db={settings:{},sites:[{id:7,ip:"192.0.2.7",port:80,title:"Example"}]};page="network";mapSubnet="192.0.2";mapLayers.web=false',app);
+  await app.render();
+  assert.match(root.innerHTML,/class="back" href="#network".*Network map/);
+  assert.doesNotMatch(root.innerHTML,/Directory/);
+  assert.equal(app.window.scrollY,0);
+  assert.ok(!classes.has("networkFocus"));
+  await app.render(true);
+  app.location.hash="#network";
+  await app.render();
+  assert.equal(root.innerHTML,"map");
+  assert.equal(app.window.scrollY,460);
+  assert.equal(vm.runInContext("mapSubnet",app),"192.0.2");
+  assert.equal(vm.runInContext("mapLayers.web",app),false);
+  assert.ok(classes.has("networkFocus")&&cell.focused);
+  assert.match(app.detailBack(),/href="#sites".*Websites/);
+  for(const [page,label] of [["devices","Full network"],["activity","Activity"],["runs","Scan history"],["history","All-time seen"]]){
+    app.location.hash="#site/7";
+    vm.runInContext("page="+JSON.stringify(page),app);
+    await app.render();
+    assert.ok(app.detailBack().includes('href="#'+page+'"')&&app.detailBack().includes(label));
+  }
+});
+
+test("Websites and optional Services appear under Full network with focused lists",async()=>{
+  const {app,elements}=dashboard();
+  const rail=elements["#sidebar"]={dataset:{},querySelectorAll:()=>[]};
+  for(const selector of ["#bar .schedule","#bar .schedule i","#bar .schedule span","#scanControl","#websiteCount"]){
+    elements[selector]={dataset:{},classList:{toggle(){}}};
+  }
+  vm.runInContext('db={ready:true,settings:{services:true},sites:[],version:"1"};page="sites"',app);
+  app.sidebar();
+  assert.match(rail.innerHTML,/href="#devices".*networkChildren[^>]*>\s*<a href="#sites".*<a href="#services"/);
+  assert.doesNotMatch(rail.innerHTML,/Ports on known devices/);
+  const sites=app.directoryView(false);
+  assert.match(sites,/data-do="export"/);
+  assert.doesNotMatch(sites,/combined web directory|<h2>Results|Targeted scan/);
+  app.serviceChoices=()=>({all:"All services"});
+  app.URLSearchParams=URLSearchParams;
+  app.api=async()=>({counts:{all:1,reachable:1},items:[{ip:"192.0.2.7",port:80,protocol:"Example",state:"open"}]});
+  const services=await app.servicesView();
+  assert.match(services,/data-do="export-services"/);
+  assert.match(services,/TCP open/);
+  assert.doesNotMatch(services,/<h2>Availability|<h2>Results|Websites|<th>First seen/);
+  vm.runInContext("db.settings.services=false",app);
+  app.sidebar();
+  assert.doesNotMatch(rail.innerHTML,/href="#services"/);
+});
+
 test("website previews use browser captures and refresh without file controls",async()=>{
   const {app,elements}=dashboard();
   vm.runInContext(readFileSync("frostscope/static/previews.js","utf8"),app);

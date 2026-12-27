@@ -35,7 +35,9 @@ form label{margin:18px 0}form p{font-size:13px}
 #sidebar a:hover,.sidefoot button:hover{background:#12283e;color:#fff}
 #sidebar a.sel{color:#9edfff;background:#173855;box-shadow:inset 3px 0 0 #69caff}
 #sidebar small{margin-left:auto;font-size:11px;background:#21384c;padding:0 6px;border-radius:6px}
-#sidebar .navHint{display:block;font-size:11px;color:var(--muted);font-weight:400}
+#sidebar .networkChildren{margin:0 0 5px 22px;padding-left:8px;border-left:1px solid #29415a}
+#sidebar .networkChildren a{min-height:40px;padding:9px 10px;font-size:13px;gap:10px}
+#sidebar .networkChildren svg{width:16px;height:16px}
 #sidebar .version{margin:14px 0 0;font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding:14px 14px 5px;border-radius:0;justify-content:space-between}
 #sidebar .version:hover{background:none;color:var(--ice)}
 .mobile{display:none}
@@ -63,6 +65,8 @@ i{display:inline-block;height:7px;width:7px;border-radius:50%;background:current
 #page{max-width:1530px;padding:30px clamp(20px,3vw,50px) 58px;margin:auto}
 .heading,.section,.event,.setup,.toggle,.savebar{justify-content:space-between}
 .heading{margin:2px 0 24px}.section{margin-bottom:15px}.section h2 small{padding:2px 8px;font-size:12px;background:#152a40;border-radius:6px}
+.listHeading h1{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0}
+.listHeading h1 small{font-size:13px;letter-spacing:normal;color:var(--muted);font-weight:500}
 section+section,.cards+section,.panel+section,.split+section{margin-top:24px}
 .hero{background:linear-gradient(90deg,#102b47 1%,#112d4bec 30%,#11305152 68%,#091e3714),url(ridge.svg) right center/auto 120% no-repeat,#163553;border-radius:17px;padding:26px 32px 23px;border:1px solid #294b69;box-shadow:0 8px 24px #020a141a}
 .eyebrow{color:#8ed9ff;margin-bottom:7px;font-size:11px}.hero h1{font-size:clamp(28px,3vw,38px)}.hero p{color:#b8d3eb;margin-top:4px}

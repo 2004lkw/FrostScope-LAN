@@ -37,7 +37,7 @@ const icon=(k,n=18)=>`<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="
 const btn=(action,text,glyph,cls="",id="")=>`<button type="button" class="${cls}" data-do="${action}" data-id="${id}" title="${esc(text)}" aria-label="${esc(text)}">${glyph?icon(glyph):""}${cls.includes("only")?"":`<span>${esc(text)}</span>`}</button>`;
 const opt=(val,label,sel)=>`<option value="${esc(val)}" ${val===sel?"selected":""}>${esc(label)}</option>`;
 const empty=(h,p="")=>`<div class="empty"><div>${icon("scan",26)}</div><h3>${esc(h)}</h3><p>${esc(p)}</p></div>`;
-let db,page="",filter="",net="",query="",sort="name",layout="table",visible=[],renderId=0,previous="",tipTimer,toastTimer,asking=false;
+let db,page="",filter="",net="",query="",sort="name",layout="table",visible=[],renderId=0,siteReturn=null,tipTimer,toastTimer,asking=false;
 const find=id=>db.sites.find(s=>s.id===+id);
 const isRedirect=s=>[301,302,303,307,308].includes(s.code);
 const pageTitle=s=>isRedirect(s)&&/^(?:http\s*)?(?:30[12378]\s*)?(?:moved(?: permanently| temporarily)?|found|see other|(?:temporary |permanent )?redirect(?:ing)?)[\s.!…-]*$/i.test(s.title)?"":s.title;
@@ -88,6 +88,7 @@ function resetDialog(){
     </form>`);
 }
 function lock(){
+  siteReturn=null;page="";
   setNetworkFocus(false);
   setMenu(false);
   resetDNS();resetInsights();hosts.clear();snapshot=null;historyPage=[];$("#page").replaceChildren();$("#modal").replaceChildren();
@@ -170,20 +171,24 @@ function sidebar(){
   const rail=$("#sidebar"), layout=[db.version,db.settings.homepage,db.settings.services,db.settings.pihole,db.settings.unifi].join("/");
   if(rail.dataset.layout!==layout){
     const scroll=rail.scrollTop;
-    const links=[...(db.settings.homepage?[["home","Home"]]:[]),["sites","Websites"],
-      ...(db.settings.services?[["services","Services","Ports on known devices"]]:[]),
-      ["devices","Full network"],["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
+    const links=[...(db.settings.homepage?[["home","Home"]]:[]),["devices","Full network"],
+      ["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
       ["scan","Targeted scan"],...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[]),...(db.settings.unifi?[["unifi","UniFi Insights"]]:[])];
-    const nav=([k,t,hint])=>`<a href="#${k}">${icon(k)}${hint?`<span>${t}<span class="navHint">${hint}</span></span>`:t}${k==="sites"?'<small id="websiteCount"></small>':""}</a>`;
+    const nav=([k,t])=>`<a href="#${k}">${icon(k)}${t}${k==="sites"?'<small id="websiteCount"></small>':""}</a>`;
+    const item=link=>{
+      if(link[0]==="devices")return `${nav(link)}<div class="networkChildren" role="group" aria-label="Full network">
+        ${nav(["sites","Websites"])}${db.settings.services?nav(["services","Services"]):""}</div>`;
+      return (link[0]==="scan"?"<h4>Tools</h4>":"")+nav(link);
+    };
     rail.innerHTML=`<div class="brand"><img src="/assets/mark.svg" alt="">FrostScope${btn("menu-close","Close menu","close","mobile only quiet")}</div><nav>
-      <h4>Workspace</h4>${links.map(v=>(v[0]==="scan"?"<h4>Tools</h4>":"")+nav(v)).join("")}
+      <h4>Workspace</h4>${links.map(item).join("")}
       </nav><div class="sidefoot">${nav(["settings","Settings"])}<button data-do="logout">${icon("logout")}Sign out</button>
       <a class="version" href="https://github.com/2004lkw/FrostScope-LAN" target="_blank" rel="noopener noreferrer">FrostScope v${esc(db.version)} ${icon("open",13)}</a></div>`;
     rail.dataset.layout=layout;
     rail.scrollTop=scroll;
   }
   for(const a of rail.querySelectorAll('a[href^="#"]')){
-    const active=a.hash==="#"+page;
+    const active=a.hash==="#"+(page==="site"?siteOrigin():page);
     a.classList.toggle("sel",active);
     if(active)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
   }
@@ -241,8 +246,9 @@ function directoryView(home){
    <div class="eyebrow">${new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</div>
    <h1>Network overview</h1><p>${num(db.addresses)} addresses &nbsp; · &nbsp; ${db.portCount} ports &nbsp; · &nbsp; ${esc(scheduleLabel(db.settings))}</p>
    <div class="stats">${metrics.map(([n,t,k])=>`<button data-do="metric" data-id="${k}"><strong>${num(n)}</strong>${t}</button>`).join("")}</div>
-   </section>`:heading(page==="history"?"All-time seen":"Websites",page==="history"?"Every recorded service, including excluded and offline addresses.":"Your combined web directory. Error responses are included.",btn("target","Targeted scan","scan"));
-  const progress=scanProgress();
+   </section>`:page==="sites"?listHeading("Websites",btn("export","Export","download")):
+    heading("All-time seen","Recorded websites, including excluded and offline addresses.",btn("target","Targeted scan","scan"));
+  const progress=page==="sites"?"":scanProgress();
   const favs=home?db.sites.filter(s=>s.favorite):[];
   const pinned=home?db.deviceFavorites.map(deviceCard).join(""):"";
   const favBlock=home?`<section><div class="section"><h2>${icon("star")} Favorites</h2><small>${favs.length?"Drag tiles to reorder":pinned?"":"Star a website or a device in Full network to pin it here"}</small></div>
@@ -251,13 +257,16 @@ function directoryView(home){
   const networks=[...new Set(db.sites.map(s=>s.ip.split(".").slice(0,3).join(".")))].sort();
   if(!networks.includes(net))net="";
   return `${header}${progress}${!db.ready?`<section class="setup"><div><h3>Ready to discover your network?</h3><p>Review your ranges and schedule before starting automatic checks. You can also import a previous report.</p></div>${btn("settings","Review settings","settings","primary")}</section>`:""}
-   ${favBlock}<section><div class="section"><h2>${home?"Websites":"Results"} <small id="count"></small></h2>${btn("export","Export","download")}</div>
+   ${favBlock}<section>${page==="sites"?"":`<div class="section"><h2>${home?"Websites":"Results"} <small id="count"></small></h2>${btn("export","Export","download")}</div>`}
    <div class="toolbar"><div class="search">${icon("search")}<input id="query" value="${esc(query)}" placeholder="Search sites, IPs, ports, tags…" aria-label="Search websites"></div>
    <select id="status" aria-label="Filter status">${Object.entries({"":"All statuses",online:"Online",available:"Pages & sign-ins",unavailable:"Missed or offline",offline:"Offline",missing:"Missed",historical:"Imported",excluded:"Excluded",paused:"Unmonitored",unnamed:"Needs a name",named:"Named",star:"Favorites",new:"New in 24h"}).map(([k,v])=>opt(k,v,filter)).join("")}</select>
    <select id="net" aria-label="Filter network">${opt("","All networks",net)+networks.map(n=>opt(n,n+".*",net)).join("")}</select>
    <select id="sort" aria-label="Sort sites">${Object.entries({name:"Site name",label:"Custom name",ip:"IP address",last:"Last seen",first:"Newest",port:"Port"}).map(([k,v])=>opt(k,v,sort)).join("")}</select>
    <div class="switcher">${btn("table","List","runs","only "+(layout==="table"?"chosen":""))}${btn("tiles","Tiles","grid","only "+(layout==="tiles"?"chosen":""))}</div></div>
    <div id="results"></div></section>`;
+}
+function listHeading(title,actions,count=""){
+  return `<div class="heading listHeading"><h1>${esc(title)} <small id="count">${esc(count)}</small></h1><div class="row wrap">${actions}</div></div>`;
 }
 function heading(title,sub,actions=""){
   return `<div class="heading"><div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div>${actions}</div>`;
@@ -281,7 +290,7 @@ function results(){
   });
   visible.sort((a,b)=>sort==="label"?(a.label||"\uffff").localeCompare(b.label||"\uffff",undefined,{numeric:true}):sort==="name"?nameOf(a).localeCompare(nameOf(b),undefined,{numeric:true}):sort==="ip"?sortIp(a.ip)-sortIp(b.ip)||a.port-b.port:sort==="port"?a.port-b.port:b[sort]-a[sort]);
   $("#count").textContent=`${num(visible.length)} ${visible.length===1?"endpoint":"endpoints"}`;
-  $("#results").innerHTML=!visible.length?empty(db.sites.length?"No matching websites":"Your directory is empty",db.sites.length?"Try a different filter or search.":"Run a scan or import a CSV from Settings."):
+  $("#results").innerHTML=!visible.length?empty(db.sites.length?"No matching websites":"No websites yet",db.sites.length?"Try a different filter or search.":"Run a scan or import a CSV from Settings."):
     layout==="tiles"?`<div class="cards">${visible.map(s=>card(s)).join("")}</div>`:
     `<div class="tablebox"><table><thead><tr><th>Website</th><th>Custom name</th><th>Address</th><th>State</th><th>HTTP</th><th>Last seen</th><th></th></tr></thead><tbody>${visible.map(s=>`<tr data-anchor="site-${s.id}">
     <td><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}<small>${esc(s.category||(isRedirect(s)&&!s.landing?"Destination unverified":s.landing_mime||s.mime)||s.url.split(":")[0].toUpperCase())}</small></div></div></td>
@@ -302,10 +311,23 @@ function area(k,label,value,lines=3){
 function toggle(k,label,desc){
   return `<label class="toggle"><span>${label}${desc?`<small>${desc}</small>`:""}</span><input type="checkbox" name="${k}" ${db.settings[k]?"checked":""}></label>`;
 }
+const originLabels={home:"Home",sites:"Websites",devices:"Full network",network:"Network map",
+  history:"All-time seen",activity:"Activity",runs:"Scan history",dns:"Pi-hole Sync",unifi:"UniFi Insights",services:"Services"};
+function siteOrigin(){
+  const source=siteReturn?.page;
+  if(!Object.hasOwn(originLabels,source))return "sites";
+  if((source==="home"&&!db.settings.homepage)||(source==="dns"&&!db.settings.pihole)||
+    (source==="unifi"&&!db.settings.unifi)||(source==="services"&&!db.settings.services))return "sites";
+  return source;
+}
+function detailBack(){
+  const source=siteOrigin();
+  return `<a class="back" href="#${source}">${icon("back")} ${originLabels[source]}</a>`;
+}
 async function details(s){
-  if(!s)return empty("Unknown website");
+  if(!s)return detailBack()+empty("Unknown website");
   const detail=await api("sites/"+s.id);
-  return `<a class="back" href="#${previous||"history"}">${icon("back")} Directory</a>
+  return `${detailBack()}
     <div class="heading"><div><h1>${esc(nameOf(s))}</h1>${s.label?`<p class="named">${esc(s.label)}</p>`:""}${endpoint(s,s.landing||s.url)}</div>${controls(s)}</div>
     <div class="split"><section class="panel"><div class="section">${badge(s)}${btn("recheck","Check now","scan","",s.id)}</div>
       ${db.settings.previews?`<div class="shotBox" id="detailPicture" data-id="${s.id}"></div>`:""}
@@ -387,34 +409,28 @@ function serviceRow(s){
   return `<tr data-anchor="${esc(s.ip)}-${esc(s.protocol)}-${s.port}"><td class="mono">${esc(s.ip)}${reverseLabel(s)}</td><td><b>${esc(s.protocol)}</b></td>
     <td class="mono">${s.port}/${s.transport}</td>
     <td><span class="pill ${status}"><i></i>${esc(checkLabel(s.state))}</span>${inactive}</td>
-    <td>${esc(date(s.first))}</td><td title="${esc(date(s.last))}">${esc(age(s.last))}</td>
+    <td title="First seen ${esc(date(s.first))} · Last seen ${esc(date(s.last))}">${esc(age(s.last))}</td>
     <td title="${esc(date(s.checked))}">${esc(age(s.checked))}</td></tr>`;
 }
 
 async function servicesView(){
   const serviceNames=serviceChoices();
   if(!Object.hasOwn(serviceNames,serviceType))serviceType="all";
-  const {counts,items,checkedDevices}=await api("services?"+serviceQuery());
+  const {counts,items}=await api("services?"+serviceQuery());
   const select=(id,label,choices,value)=>`<select id="${id}" aria-label="${label}">${
     Object.entries(choices).map(([k,n])=>opt(k,n,value)).join("")
   }</select>`;
   const options=Object.fromEntries(Object.entries(availabilityNames).map(([key,name])=>[key,`${name} (${num(counts[key])})`]));
   const name=serviceNames[serviceType];
-  const addresses=`${num(checkedDevices)} IP ${checkedDevices===1?"address":"addresses"} checked`;
-  const summary=`${name} · ${addresses} · ${num(counts.reachable)} responding ${counts.reachable===1?"port":"ports"} at last check`;
-  const note=serviceType==="snmp"?"SNMPv3 requires a discovery reply. An unanswered check is unknown.":
-    serviceType==="all"?"An open TCP port accepts connections. The application is unverified. SNMPv3 requires a matching reply.":
-    `TCP open means the configured ${name} port accepted a connection. Another application could be using that port.`;
   const noMatches=!counts.all?empty(`No ${serviceType==="all"?"service":name} checks yet`,"Run Check services or review the ports and devices in Settings."):
     serviceState==="reachable"?empty("No responding ports","Choose All results to review past checks, including closed and unknown ports."):
     empty("No matching checks","Change the availability filter to see other results.");
-  return heading("Services",summary,db.active?"":btn("service-scan","Check services","sync","primary"))+scanProgress()+
-    `<section class="panel"><h2>Availability</h2><p>${esc(note)}</p>
-      <div class="row wrap">${select("serviceType","Service",serviceNames,serviceType)}
-      ${select("serviceState","Availability",options,serviceState)}
-      ${btn("service-settings","Settings","settings")} ${btn("export-services","Export","download")}</div></section>
-    <section><div class="section"><h2>Results <small>${num(items.length)}</small></h2></div>
-    ${items.length?`<div class="tablebox"><table><thead><tr><th>Device</th><th>Service check</th><th>Port</th><th>Last result</th><th>First seen</th><th>Last seen</th><th>Checked</th></tr></thead><tbody>
+  const actions=(db.active?"":btn("service-scan","Check services","sync","primary"))+
+    btn("service-settings","Service settings","settings","only")+btn("export-services","Export","download");
+  return listHeading("Services",actions,num(items.length)+" "+(items.length===1?"result":"results"))+
+    `<section><div class="toolbar">${select("serviceType","Service",serviceNames,serviceType)}
+      ${select("serviceState","Availability",options,serviceState)}</div>
+    ${items.length?`<div class="tablebox"><table><thead><tr><th>Device</th><th>Service</th><th>Port</th><th>Result</th><th>Last seen</th><th>Checked</th></tr></thead><tbody>
     ${items.map(serviceRow).join("")}</tbody></table></div>`:noMatches}</section>`;
 }
 
@@ -533,14 +549,18 @@ async function render(keep=false,live=false){
     (to==="services"&&!db.settings.services)||(to==="dns"&&!db.settings.pihole)||(to==="unifi"&&!db.settings.unifi)||(to==="home"&&!db.settings.homepage)){
     to=db.settings.homepage?"home":"sites";
   }
+  let returning=null;
   if(page!==to){
     live=false;
-    setNetworkFocus(false);
-    if(!["devices","network"].includes(to))snapshot=null;
-    if(page==="dns"||page==="unifi")$("#modal").close();
-    if(["sites","history","home"].includes(page))previous=page;
+    if(to==="site"){
+      siteReturn=Object.hasOwn(originLabels,page)?{page,restore:rememberPosition(),focused:networkFocused(),ip:find(id)?.ip}:null;
+    }else{
+      if(page==="site"&&siteReturn?.page===to)returning=siteReturn;
+      siteReturn=null;
+    }
     page=to;
-    if(!keep){query=net="";filter=page==="sites"?"online":""}
+    setNetworkFocus(!!returning?.focused&&["network","devices"].includes(page));
+    if(!keep&&!returning){query=net="";filter=page==="sites"?"online":""}
     window.scrollTo(0,0);
   }
   sidebar();
@@ -562,6 +582,13 @@ async function render(keep=false,live=false){
   if($("#results"))results();
   if($("#deviceRows"))deviceRows();
   if(restore)restore();
+  if(returning){
+    returning.restore();
+    if(page==="network"&&returning.ip){
+      const cell=$(`.addressCell[data-id="${CSS.escape(returning.ip)}"]`);
+      cell?.focus({preventScroll:true});
+    }
+  }
   if(page==="site")loadDetailPicture();
 }
 async function reload(){await refresh();await render(true)}
@@ -684,7 +711,7 @@ document.addEventListener("submit",async e=>{
       f.reset();$("#modal").close();notice("Passphrase changed");
     }else if(f.id==="inventoryReset"){
       await api("inventory/reset",{confirmation:data.confirmation});
-      f.reset();$("#modal").close();visible=[];snapshot=null;hosts.clear();filter=net=query=previous="";serviceState="reachable";serviceType="all";
+      f.reset();$("#modal").close();visible=[];snapshot=null;hosts.clear();filter=net=query="";siteReturn=null;serviceState="reachable";serviceType="all";
       await reload();notice("Inventory and history cleared. Settings and backups kept.");
     }else if(f.id==="consoleForm"){
       await saveConsole(f);
