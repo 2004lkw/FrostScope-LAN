@@ -36,7 +36,34 @@ class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         hits.append(self.path)
         assert not self.headers.get("Cookie")
+        if self.path in ("/begin", "/continue", "/loop"):
+            status, location = {
+                "/begin": (301, "splash"),
+                "/continue": (307, "/signin/?next=%2F#/login"),
+                "/loop": (302, "/loop"),
+            }[self.path]
+            self.send_response(status)
+            self.send_header("Location", location)
+            self.end_headers()
+            return
         kind, body = {
+            "/splash": (
+                "text/html",
+                b'<meta http-equiv="refresh" content="4;url=/portal"><body>Welcome</body>',
+            ),
+            "/portal": (
+                "text/html",
+                b'<body>Starting application<script>setTimeout(()=>location.replace("continue"),2450)</script>',
+            ),
+            "/signin/?next=%2F": (
+                "text/html",
+                b'<link rel="stylesheet" href="login.css"><body>Loading...'
+                b'<script>if(location.hash==="#/login")setTimeout(()=>{'
+                b'document.body.innerHTML="<h1>Sign in</h1><input type=password>";'
+                b'document.documentElement.className="login"},1200)</script></body>',
+            ),
+            "/signin/login.css": ("text/css", b"html.login {background:rgb(66, 177, 238)}"),
+            "/blocked": ("text/html", b'<body>Start<script>location.replace("/logout")</script>'),
             "/": (
                 "text/html",
                 b'<link href="/screen.css" rel="stylesheet"><body>Example<script src="/app.js"></script><img src="/api/delete.png"></body>',
@@ -81,7 +108,7 @@ with ThreadingHTTPServer((ip, 0), Page) as server, tempfile.TemporaryDirectory()
     port = server.server_port
     app = create(root, "local-test-password")
     pics = app.extensions["screenshots"]
-    assert pics.available() and pics.version == "0.8.0"
+    assert pics.available() and pics.version == "0.9.0" and pics.navigation
     with pics.store.open(True) as db:
         store.put(db, "settings", dict(ranges=ip, ports=str(port), scheduled=False))
         store.record(
@@ -108,14 +135,56 @@ with ThreadingHTTPServer((ip, 0), Page) as server, tempfile.TemporaryDirectory()
     assert not screenshots.blank_image(png)
     assert corner(png) == bytes([37, 136, 200])
     assert sorted(hits) == ["/", "/app.js", "/screen.css"], hits
+    hits.clear()
+    with pics.store.open(True) as db:
+        db.execute("UPDATE sites SET url=?,code=301", (url + "begin",))
+    assert c.post("/api/sites/1/preview", json={}).json["busy"]
+    with pics.lock:
+        info = c.get("/api/sites/1/preview").json
+    assert info["captured"] and not info["error"], (info, hits)
+    final = c.get("/api/sites/1/screenshot").data
+    assert corner(final) == bytes([66, 177, 238]), hits
+    assert hits == [
+        "/begin",
+        "/splash",
+        "/portal",
+        "/continue",
+        "/signin/?next=%2F",
+        "/signin/login.css",
+    ], hits
+    print("Chromium followed HTTP, delayed meta, JavaScript and fragment routes to a rendered login.")
+    for path, reason in [("loop", "kept redirecting"), ("blocked", "permitted preview scope")]:
+        hits.clear()
+        with pics.store.open(True) as db:
+            db.execute("UPDATE sites SET url=?", (url + path,))
+            db.execute("UPDATE screenshots SET url=?,attempt=0", (url + path,))
+        assert c.post("/api/sites/1/preview", json={"force": True}).json["busy"]
+        with pics.lock:
+            info = c.get("/api/sites/1/preview").json
+        assert reason in info["error"], (info, hits)
+        assert hits == ["/" + path], hits
+        assert c.get("/api/sites/1/screenshot").data == final
     server.shutdown()
     print(
         "Chromium rendered JavaScript and CSS to the expected pixels without cookies or unsafe requests."
     )
 
+
+class Start(BaseHTTPRequestHandler):
+    def do_GET(self):
+        hits.append("/start")
+        self.send_response(302)
+        self.send_header("Location", f"https://{ip}:{port}/ui,/login.html")
+        self.end_headers()
+
+
 # Self-signed device with a delayed JavaScript login and a dynamic translation.
 # All names, images, and key material live only in the throwaway container.
-with ThreadingHTTPServer((ip, 0), Page) as server, tempfile.TemporaryDirectory() as root:
+with (
+    ThreadingHTTPServer((ip, 0), Page) as server,
+    ThreadingHTTPServer((ip, 0), Start) as start,
+    tempfile.TemporaryDirectory() as root,
+):
     key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "test.invalid")])
     stamp = datetime.datetime.now(datetime.UTC)
@@ -144,18 +213,20 @@ with ThreadingHTTPServer((ip, 0), Page) as server, tempfile.TemporaryDirectory()
     app = create(root, "test-image-capture")
     pics = app.extensions["screenshots"]
     port = server.server_port
+    initial = start.server_port
+    threading.Thread(target=start.serve_forever, daemon=True).start()
     with pics.store.open(True) as db:
-        store.put(db, "settings", dict(ranges=ip, ports=f"80,{port}", scheduled=False))
+        store.put(db, "settings", dict(ranges=ip, ports=f"{initial},{port}", scheduled=False))
         store.record(
             db,
             ip,
-            80,
+            initial,
             dict(
-                url=f"http://{ip}/",
+                url=f"http://{ip}:{initial}/",
                 code=302,
                 title="Example",
                 mime="text/html",
-                landing=f"https://{ip}:{port}/ui,/login.html",
+                landing=f"https://{ip}:{port}/stale.html",
                 landing_code=200,
                 landing_mime="text/html",
             ),
@@ -170,7 +241,10 @@ with ThreadingHTTPServer((ip, 0), Page) as server, tempfile.TemporaryDirectory()
     assert c.post(preview, json={}).json["busy"]
     with pics.lock:
         status = c.get(preview).json
-    assert not hits and not status["captured"] and "Certificate verification" in status["error"], status
+    assert (
+        hits == ["/start"] and not status["captured"] and "Certificate verification" in status["error"]
+    ), status
+    hits.clear()
     assert c.post("/api/settings", json={"screenshot_auto_trust": True}).status_code == 200
     assert c.post(preview, json={"force": True}).json["busy"]
     with pics.lock:
@@ -183,7 +257,9 @@ with ThreadingHTTPServer((ip, 0), Page) as server, tempfile.TemporaryDirectory()
         "/res/jquery_api/theme.css",
         "/res/jquery_api/widget.js",
         "/res/lang.js",
+        "/start",
         "/ui,/login.html",
     ], hits
     server.shutdown()
+    start.shutdown()
     print("Self-signed device verified with trust off and on. The PNG shows the delayed login.")

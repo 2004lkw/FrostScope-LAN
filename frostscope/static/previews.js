@@ -7,17 +7,17 @@ const delayPreview=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
 const browserGuide="https://github.com/2004lkw/FrostScope-LAN/blob/main/docs/installation.md#website-screenshots";
 function previewSettings(c){
-  const connected=db.browser?`Browser connected${db.browserVersion?" · v"+esc(db.browserVersion):""}`:"Browser unavailable";
-  const legacy=db.browserVersion==="0.6.0";
+  const connected=db.browser?`Screenshot service · v${esc(db.browserVersion)}`:"Screenshot service unavailable";
+  const legacy=db.browser&&!db.browserNavigation;
   return `${toggle("previews","Website previews","Show previews on hover and on the website details page. Turning this off clears saved previews.")}
     <div class="shotOptions"><div class="row wrap"><span class="pill ${db.browser?"online":""}">${connected}</span>
-    ${!db.browser||legacy?`<a href="${browserGuide}" target="_blank" rel="noopener noreferrer">${legacy?"Update screenshot browser":"Install screenshot browser"} ↗</a>`:""}</div>
+    ${!db.browser||legacy?`<a href="${browserGuide}" target="_blank" rel="noopener noreferrer">${legacy?"Update service to follow redirects":"Set up automatic screenshots"} ↗</a>`:""}</div>
     <div class="pair"><label>Screenshots<select name="screenshot_mode">
-      ${opt("hover","Capture on hover",c.screenshot_mode)}${opt("manual","Approve per site",c.screenshot_mode)}${opt("off","Excerpts only",c.screenshot_mode)}
+      ${opt("hover","Automatic on first view",c.screenshot_mode)}${opt("manual","Approve per site",c.screenshot_mode)}${opt("off","Excerpts only",c.screenshot_mode)}
     </select></label>
     <label>Refresh every (hours)<input type="number" min="0" max="720" name="screenshot_hours" value="${c.screenshot_hours}" required></label></div>
-    ${toggle("screenshot_auto_trust","Auto-trust certificates","Skip HTTPS certificate verification for all automatic and manual browser captures. Enable only on a trusted network.")}
-    <small>Set 0 for manual refresh. Excerpts only clears all images.</small></div>`;
+    ${toggle("screenshot_auto_trust","Auto-trust certificates","Skip HTTPS certificate verification for all screenshots. Enable only on a trusted network.")}
+    <small>Set 0 to refresh only on request. Excerpts only clears all images.</small></div>`;
 }
 
 function textPreview(doc){
@@ -35,9 +35,9 @@ function pictureStatus(s,p){
   if(p.captured)return "";
   if(db.settings.screenshot_mode==="off")return "Screenshots are off";
   if(!p.allowed)return "This address is outside the allowed preview scope.";
-  if(!p.browser)return "Screenshot browser unavailable.";
+  if(!p.browser)return "Screenshot service unavailable.";
   if(s.state!=="online")return "Offline · No saved screenshot";
-  if(!p.eligible)return `HTTP ${s.landing_code||s.code||"unknown"} · No browser capture available`;
+  if(!p.eligible)return `HTTP ${s.landing_code||s.code||"unknown"} · No screenshot available`;
   return "Ready to capture";
 }
 
@@ -49,7 +49,7 @@ function picture(s,p,compact=false){
   const tools=compact||!p.allowed||p.busy?"":`<div class="row wrap shotTools">
     ${p.eligible?btn("shot-refresh",p.captured?"Refresh screenshot":"Capture screenshot","sync","",s.id):""}
     ${btn(p.blocked?"shot-allow":"shot-block",p.blocked?"Allow screenshots":"Disable for this site",null,"quiet",s.id)}</div>`;
-  const source=p.error||s.state!=="online"?"Last successful capture":"Captured by Chromium";
+  const source=p.error||s.state!=="online"?"Last successful capture":"Captured";
   return `${image}${p.captured?`<small class="shotDate">${source} · ${esc(date(p.captured))}</small>`:""}
     ${status?`<small role="status" class="${p.error?"missing":""}">${esc(status)}</small>`:""}${tools}`;
 }

@@ -1,6 +1,6 @@
 services:
   frostscope-browser:
-    image: ghcr.io/2004lkw/frostscope-lan:browser-0.8.0
+    image: ghcr.io/2004lkw/frostscope-lan:browser-0.9.0
     restart: unless-stopped
     network_mode: none
     init: true
@@ -25,7 +25,7 @@ services:
   frostscope:
     depends_on:
       - frostscope-browser
-    image: ghcr.io/2004lkw/frostscope-lan:0.8.2
+    image: ghcr.io/2004lkw/frostscope-lan:0.9.0
     restart: unless-stopped
     ports:
       - "${FROSTSCOPE_LAN_IP:?Set FROSTSCOPE_LAN_IP to the Docker host LAN address}:${FROSTSCOPE_PORT:-4443}:8720"

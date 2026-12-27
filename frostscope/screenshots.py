@@ -12,7 +12,8 @@ import time
 import zlib
 from functools import cache
 from pathlib import Path
-from urllib.parse import urlsplit
+from typing import NamedTuple
+from urllib.parse import unquote, urljoin, urlsplit
 
 from . import probe, scope
 from .store import app_log, now, settings
@@ -31,6 +32,9 @@ UNSAFE = re.compile(
     re.I,
 )
 TYPES = {"document", "script", "stylesheet", "font", "image", "fetch", "xhr"}
+MAX_DOCUMENTS = 9
+BLOCKED = "The page tried to leave the permitted preview scope. Open the site directly."
+LOOP = "The page kept redirecting. No new screenshot was saved."
 
 
 class CaptureError(ValueError):
@@ -39,6 +43,11 @@ class CaptureError(ValueError):
 
 class BrowserBusy(CaptureError):
     """The last Chromium instance may still be shutting down."""
+
+
+class Redirect(NamedTuple):
+    status: int
+    location: str
 
 
 @cache
@@ -122,6 +131,88 @@ def destination(site, cfg):
     return url
 
 
+def next_page(current, location, cfg):
+    """Validate a single navigation against the same address and configured ports."""
+    if (
+        not isinstance(location, str)
+        or not location
+        or location.startswith("///")
+        or not location.isascii()
+        or len(location) > 512
+        or re.search(r"[\x00-\x20\\\x7f]", location)
+    ):
+        raise CaptureError(BLOCKED)
+    try:
+        base = urlsplit(current)
+        target = urlsplit(urljoin(current, location))
+        ip = str(scope.private(base.hostname))
+        port = base.port or (443 if base.scheme == "https" else 80)
+        # Most login links need no arguments. Permit only a local return path
+        # or language, never arbitrary actions, credentials or session tokens.
+        if target.query:
+            key, sep, value = target.query.partition("=")
+            value = unquote(value)
+            language = key.lower() in ("lang", "locale") and re.fullmatch(r"[a-zA-Z_-]{2,12}", value)
+            local = (
+                key.lower() in ("next", "redirect", "return", "returnurl", "redirect_uri")
+                and re.fullmatch(r"/[a-zA-Z0-9_./-]{0,128}", value)
+                and "//" not in value
+                and ".." not in value
+                and not UNSAFE.search(value)
+                and not re.search(r"[A-Za-z0-9_-]{28,}", value)
+            )
+            if not sep or not (language or local):
+                raise CaptureError(BLOCKED)
+        if target.fragment and not re.fullmatch(r"[A-Za-z0-9_./!-]{1,120}", target.fragment):
+            raise CaptureError(BLOCKED)
+        path = target.path or "/"
+        if "//" in path or ".." in path or UNSAFE.search(path):
+            raise CaptureError(BLOCKED)
+        clean = target._replace(query="", fragment="").geturl()
+        checked = probe.destination(current, clean, ip, port, cfg)
+    except (TypeError, ValueError) as exc:
+        raise CaptureError(BLOCKED) from exc
+    if not checked:
+        raise CaptureError(BLOCKED)
+    new_port, scheme, path = checked
+    url = probe.origin(ip, new_port, scheme) + path
+    if target.query:
+        url += "?" + target.query
+    if target.fragment:
+        url += "#" + target.fragment
+    return url
+
+
+class Navigation:
+    """One capture, starting at a saved page. Never trust a browser-supplied URL."""
+
+    def __init__(self, root, cfg):
+        self.current = self.expected = root
+        self.cfg = cfg
+        self.seen = set()
+
+    def document(self, target):
+        if self.expected is not None:
+            if target != self.expected:
+                raise CaptureError(BLOCKED)
+        elif next_page(self.current, target, self.cfg) != target:
+            raise CaptureError(BLOCKED)
+        if target in self.seen or len(self.seen) >= MAX_DOCUMENTS:
+            raise CaptureError(LOOP)
+        self.seen.add(target)
+        self.current = target
+        self.expected = None
+
+    def redirect(self, location):
+        target = next_page(self.current, location, self.cfg)
+        # Fragments are interpreted in Chromium, never sent over HTTP.
+        expected = target.partition("#")[0]
+        if expected in self.seen or len(self.seen) >= MAX_DOCUMENTS:
+            raise CaptureError(LOOP)
+        self.expected = expected
+        return target
+
+
 def resource(root, url, kind):
     if (
         kind not in TYPES
@@ -182,6 +273,14 @@ def fetch(url, kind, timeout, auto_trust=False):
             },
         )
         res = conn.getresponse()
+        if kind == "document":
+            if res.status in probe.REDIRECTS:
+                return Redirect(res.status, res.getheader("Location", ""))
+            if res.status == 401 and res.getheader("WWW-Authenticate"):
+                raise CaptureError("The site requires browser authentication. Open it directly.")
+            refresh = res.getheader("Refresh", "") if res.status == 200 else ""
+            if refresh and (match := re.fullmatch(r"\s*\d+\s*;\s*url\s*=\s*(.+)", refresh, re.I)):
+                return Redirect(302, match[1].strip().strip("\"'"))
         mime = res.getheader("Content-Type", "application/octet-stream").split(";")[0].strip().lower()
         if (
             res.status != 200
@@ -214,11 +313,11 @@ def fetch(url, kind, timeout, auto_trust=False):
         conn.close()
 
 
-def render(url, permitted, auto_trust=False):
-    """One bounded transaction. The untrusted page can only request local assets."""
+def render(url, permitted, auto_trust=False, *, cfg):
+    """Broker approved pages and same-origin assets for one anonymous browser."""
     end = time.monotonic() + 32
     total = 0
-    main = False
+    nav = Navigation(url, cfg)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(2)
         sock.connect(str(SOCKET))
@@ -227,7 +326,7 @@ def render(url, permitted, auto_trust=False):
             def send(obj):
                 sock.sendall(json.dumps(obj, separators=(",", ":")).encode() + b"\n")
 
-            send({"url": url})
+            send({"url": url, "navigation": True})
             for _ in range(92):
                 remaining = end - time.monotonic()
                 if remaining <= 0 or not permitted():
@@ -237,7 +336,7 @@ def render(url, permitted, auto_trust=False):
                 if not line or not line.endswith(b"\n"):
                     break
                 msg = json.loads(line)
-                if "image" in msg and main:
+                if "image" in msg and nav.seen and nav.expected is None:
                     png = base64.b64decode(msg["image"], validate=True)
                     if (
                         png.startswith(PNG)
@@ -254,13 +353,20 @@ def render(url, permitted, auto_trust=False):
                 if msg.get("error") == "empty":
                     raise CaptureError("The page stayed blank or loading. Try again shortly.")
                 if msg.get("error") == "busy":
-                    raise BrowserBusy("The screenshot browser is busy. Try again shortly.")
+                    raise BrowserBusy("The screenshot service is busy. Try again shortly.")
+                if msg.get("error") == "navigation":
+                    raise CaptureError(BLOCKED)
                 if "error" in msg:
                     break
                 kind, target = msg.get("kind"), msg.get("get")
                 reply = {"id": msg.get("id")}
-                first = kind == "document"
-                if first != main and total < 24 * MIB and resource(url, target, kind) and permitted():
+                document = kind == "document"
+                if document:
+                    nav.document(target)
+                allowed = document or (
+                    nav.seen and nav.expected is None and resource(nav.current, target, kind)
+                )
+                if allowed and total < 24 * MIB and permitted():
                     try:
                         data = fetch(target, kind, max(0.1, min(5, end - time.monotonic())), auto_trust)
                     except ssl.SSLCertVerificationError as exc:
@@ -268,15 +374,22 @@ def render(url, permitted, auto_trust=False):
                             "Certificate verification failed. Check the certificate or enable "
                             "Auto-trust certificates in Settings → Workspace for trusted devices."
                         ) from exc
+                    except CaptureError:
+                        raise
                     except (http.client.HTTPException, OSError, ValueError, zlib.error):
                         data = None
+                    if isinstance(data, Redirect):
+                        location = nav.redirect(data.location)
+                        if not msg.get("navigation"):
+                            raise CaptureError("Update the screenshot service to follow this redirect.")
+                        send(dict(reply, status=data.status, redirect=location))
+                        continue
                     if data and total + len(data[1]) <= 24 * MIB:
                         mime, raw = data
                         total += len(raw)
-                        main = True
                         reply.update(mime=mime, data=base64.b64encode(raw).decode())
-                if first and "data" not in reply:
-                    raise CaptureError("The saved page did not return HTML. Check the site again.")
+                if document and "data" not in reply:
+                    raise CaptureError("The destination did not return HTML. Check the site again.")
                 send(reply)
     raise ValueError("Page did not render.")
 
@@ -288,16 +401,19 @@ class Screenshots:
         self.busy = None
         self.generation = 0
         self.version = ""
+        self.navigation = False
         self.checked = 0
 
     def available(self):
         if not hasattr(socket, "AF_UNIX") or not SOCKET.is_socket():
             self.version = ""
+            self.navigation = False
             self.checked = 0
             return False
         if self.checked and time.monotonic() - self.checked < 10:
             return bool(self.version)
         version = ""
+        navigation = False
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                 sock.settimeout(0.6)
@@ -307,21 +423,23 @@ class Screenshots:
                     reply = json.loads(reader.readline(256))
                 if isinstance(reply, dict) and reply.get("ready") is True:
                     version = str(reply.get("version", "0.6.0"))
+                    navigation = reply.get("navigation") is True
         except (OSError, ValueError):
             pass
         self.version = version
+        self.navigation = navigation
         self.checked = time.monotonic()
         return bool(version)
 
     def invalidate(self):
         self.generation += 1
 
-    def _save(self, db, sid, url, png):
+    def _save(self, db, sid, url, png, version):
         stamp = now()
         db.execute(
-            """INSERT OR REPLACE INTO screenshots(site,url,captured,attempt,image,source)
-            VALUES(?,?,?,?,?,?)""",
-            (sid, url, stamp, stamp, png, "browser"),
+            """INSERT OR REPLACE INTO screenshots(site,url,captured,attempt,image,source,renderer)
+            VALUES(?,?,?,?,?,?,?)""",
+            (sid, url, stamp, stamp, png, "browser", version),
         )
         size = db.execute("SELECT sum(length(image)) FROM screenshots").fetchone()[0] or 0
         if size <= 96 * MIB:
@@ -350,7 +468,8 @@ class Screenshots:
             if block:
                 db.execute("INSERT INTO screenshots(site,url,blocked) VALUES(?,?,1)", (sid, url))
         saved = db.execute(
-            "SELECT url,captured,attempt,blocked,error,source FROM screenshots WHERE site=?", (sid,)
+            "SELECT url,captured,attempt,blocked,error,source,renderer FROM screenshots WHERE site=?",
+            (sid,),
         ).fetchone()
         blocked = bool(saved and saved["blocked"])
         valid = saved and url and saved["url"] == url and not blocked
@@ -362,15 +481,21 @@ class Screenshots:
         # Older cached errors suggested an action that no longer exists.
         error = error.replace("Try again or save a screenshot.", "Try again shortly.")
         hours = cfg["screenshot_hours"]
-        approved = cfg["screenshot_auto_trust"]
-        due = not ts or bool(hours and (source == "legacy" or now() - ts >= hours * 3600))
         connected = self.available()
+        newer = ts and self.navigation and saved["renderer"] != self.version
+        due = not ts or bool(hours and (newer or source == "legacy" or now() - ts >= hours * 3600))
+        code = site["landing_code"] or site["code"] or 0
+        # A stored landing can be stale or omit a client-side route. Replay the
+        # original browser redirect when the helper can follow every hop.
+        entry = url
+        if self.navigation and url and site["code"] in probe.REDIRECTS:
+            entry = destination(dict(site, landing=""), cfg)
         eligible = bool(
-            url
+            entry
             and not blocked
             and connected
             and site["state"] == "online"
-            and 200 <= (site["landing_code"] or site["code"] or 0) < 300
+            and (200 <= code < 300 or self.navigation and code in probe.REDIRECTS)
         )
         attempt = saved["attempt"] if ts or error else None
         wait = bool(attempt and now() - attempt < (10 if force else 120))
@@ -379,7 +504,9 @@ class Screenshots:
                 try:
                     self.busy = sid
                     threading.Thread(
-                        target=self._run, args=(sid, url, self.generation, approved), daemon=True
+                        target=self._run,
+                        args=(sid, url, entry, self.generation, cfg, self.version),
+                        daemon=True,
                     ).start()
                 except Exception:
                     self.busy = None
@@ -387,7 +514,7 @@ class Screenshots:
                     raise
             elif self.busy != sid and (force or not ts):
                 error = (
-                    "Browser busy. Try again shortly."
+                    "Screenshot service busy. Try again shortly."
                     if self.busy
                     else "Wait briefly before trying again."
                 )
@@ -402,7 +529,7 @@ class Screenshots:
             excerpt=site["preview"] if cfg["previews"] else "",
         )
 
-    def _run(self, sid, url, generation, auto_trust):
+    def _run(self, sid, url, entry, generation, cfg, version):
         def permitted():
             return self.generation == generation
 
@@ -412,7 +539,7 @@ class Screenshots:
                     if not permitted():
                         return
                     try:
-                        png = render(url, permitted, auto_trust)
+                        png = render(entry, permitted, cfg["screenshot_auto_trust"], cfg=cfg)
                         break
                     except BrowserBusy:
                         if attempt == 2:
@@ -431,7 +558,7 @@ class Screenshots:
                     return
                 db.execute("DELETE FROM screenshots WHERE site=? AND url!=?", (sid, url))
                 if png:
-                    self._save(db, sid, url, png)
+                    self._save(db, sid, url, png, version)
                     return
                 db.execute(
                     """INSERT INTO screenshots(site,url,attempt,error) VALUES(?,?,?,?)

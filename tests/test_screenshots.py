@@ -5,13 +5,94 @@ import unittest
 import zlib
 from unittest.mock import patch
 
-from frostscope import screenshots, store
+from frostscope import scope, screenshots, store
 from frostscope.app import create
 
 IP = "192.168.50.3"
 URL = "http://" + IP + "/"
 PREVIEW = "/api/sites/1/preview"
 IMAGE = "/api/sites/1/screenshot"
+
+
+class NavigationTests(unittest.TestCase):
+    def test_redirect_then_script_and_client_route(self):
+        nav = screenshots.Navigation(URL, scope.DEFAULTS)
+        nav.document(URL)
+        self.assertEqual(nav.redirect("/start"), URL + "start")
+        nav.document(URL + "start")
+        base = f"https://{IP}:8443/"
+        nav.document(base + "ui/login?next=%2F")
+        self.assertEqual(nav.redirect("../signin/#/login"), base + "signin/#/login")
+        nav.document(base + "signin/")
+        self.assertIsNone(nav.expected)
+        self.assertEqual(nav.current, base + "signin/")
+        self.assertEqual(nav.redirect("?lang=en-US"), base + "signin/?lang=en-US")
+
+    def test_document_must_start_at_saved_url_and_obey_redirects(self):
+        nav = screenshots.Navigation(URL, scope.DEFAULTS)
+        with self.assertRaises(screenshots.CaptureError):
+            nav.document(URL + "other")
+        nav.document(URL)
+        nav.redirect("start")
+        with self.assertRaises(screenshots.CaptureError):
+            nav.document(URL + "other")
+        nav.document(URL + "start")
+        with self.assertRaisesRegex(screenshots.CaptureError, "kept redirecting"):
+            nav.redirect("/")
+        for i in range(screenshots.MAX_DOCUMENTS - 2):
+            nav.document(URL + str(i))
+        with self.assertRaisesRegex(screenshots.CaptureError, "kept redirecting"):
+            nav.document(URL + "another")
+
+    def test_reject_unsafe_redirects_and_script_navigation(self):
+        nav = screenshots.Navigation(URL, dict(scope.DEFAULTS, exclude=IP + ":8443"))
+        nav.document(URL)
+        for location in (
+            "//example.test/",
+            "///example.test/",
+            "https://example.test/login",
+            "https://" + IP[:-1] + "4/",
+            f"http://{IP}:32123/",
+            f"https://{IP}:8443/",
+            f"http://user@{IP}/",
+            f"http://{IP}:bad/",
+            "/logout",
+            "/api/save",
+            "/login?token=example",
+            "/login?next=%2F%2Fexample.test",
+            "/login?next=/api/modify",
+            "/login?lang=en&action=start",
+            "/login\r\nX-Test: test",
+            "/login\\test",
+            "file:///login",
+        ):
+            with self.subTest(location=location):
+                with self.assertRaises(screenshots.CaptureError):
+                    nav.redirect(location)
+                with self.assertRaises(screenshots.CaptureError):
+                    nav.document(location)
+        nav.document(f"https://{IP}/")
+        with self.assertRaises(screenshots.CaptureError):
+            nav.redirect(URL + "signin")
+
+    def test_redirect_headers_never_forward_a_body_or_an_auth_challenge(self):
+        with patch.object(screenshots.http.client, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            for status, headers in [
+                (301, {"Location": "/login"}),
+                (200, {"Refresh": '2; URL="/login"'}),
+            ]:
+                response.status = status
+                response.getheader.side_effect = headers.get
+                self.assertEqual(
+                    screenshots.fetch(URL, "document", 1),
+                    screenshots.Redirect(301 if status == 301 else 302, "/login"),
+                )
+            response.status = 401
+            response.getheader.side_effect = {"WWW-Authenticate": "Basic"}.get
+            with self.assertRaisesRegex(screenshots.CaptureError, "authentication"):
+                screenshots.fetch(URL, "document", 1)
+            response.read.assert_not_called()
 
 
 class BrowserTests(unittest.TestCase):
@@ -206,6 +287,38 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(response.status_code, 405)
         self.assertEqual(self.c.get(IMAGE).data, b"previous image")
         self.assertNotIn("uploaded", self.c.get(PREVIEW).json)
+
+    def test_older_screenshot_refreshed_once_with_updated_service(self):
+        self.seed_image("browser")
+        self.images.navigation = True
+        self.images.version = "0.9.0"
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE screenshots SET attempt=0")
+        self.c.post("/api/settings", json={"screenshot_hours": 0})
+        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.c.post("/api/settings", json={"screenshot_hours": 24})
+        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        with self.images.lock:
+            self.assertEqual(self.c.get(IMAGE).data, self.render.return_value)
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE screenshots SET attempt=0")
+        self.assertFalse(self.c.post(PREVIEW, json={}).json["busy"])
+        self.render.assert_called_once()
+
+    def test_new_helper_can_replay_a_redirect_with_or_without_a_saved_landing(self):
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE sites SET code=301")
+        self.assertFalse(self.c.post(PREVIEW, json={}).json["eligible"])
+        self.images.navigation = True
+        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        with self.images.lock:
+            self.assertEqual(self.render.call_args.args[0], URL)
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE sites SET landing=?,landing_code=200", (URL + "old",))
+        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        with self.images.lock:
+            self.assertEqual(self.render.call_args.args[0], URL)
+        self.assertEqual(self.render.call_count, 2)
 
     def test_old_upload_is_hidden_until_replaced_by_an_automatic_capture(self):
         self.seed_image()

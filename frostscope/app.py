@@ -227,6 +227,7 @@ def create(directory_path=None, password=None, scheduler=False):
                 pluginBusy=plugin.lock.locked(),
                 browser=pictures.available(),
                 browserVersion=pictures.version,
+                browserNavigation=pictures.navigation,
                 addresses=len(addresses),
                 subnets=sorted(
                     {ip.rsplit(".", 1)[0] for ip in addresses},
