@@ -19,6 +19,7 @@ const paths={
  services:"M5 4h14v6H5zM5 14h14v6H5zM8 7h1M8 17h1",settings:"M3 6h10M17 6h4M3 18h4M11 18h10M15 4a2 2 0 1 0 .01 0M9 16a2 2 0 1 0 .01 0",
  logout:"M10 4H4v16h6M10 12h11m-4-4 4 4-4 4",
  plus:"M12 4v16M4 12h16", arrow:"M5 12h14m-5-5 5 5-5 5",
+ upload:"M4 16v5h16v-5M12 16V3m-5 5 5-5 5 5",
  download:"M4 16v5h16v-5M12 3v13m-5-5 5 5 5-5",search:"M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5",
  star:"m12 2 3 6.6 7 .9-5 5 1.3 7L12 18l-6.3 3.5 1.3-7-5-5 7-.9Z",
  ban:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12",
@@ -96,7 +97,7 @@ async function api(path,data,file=false){
   const headers={"X-FrostScope":"1"},params={headers};
   if(data!==undefined){
     params.method="POST";
-    if(data instanceof FormData)params.body=data;
+    if(data instanceof FormData||data instanceof Blob)params.body=data;
     else {headers["Content-Type"]="application/json";params.body=JSON.stringify(data)}
   }
   let r=await fetch("/api/"+path,params);
@@ -127,7 +128,7 @@ function updateSidebarLayout(){
   toggle.title=label;
   toggle.setAttribute("aria-label",label);
   toggle.setAttribute("aria-expanded",String(!hidden));
-  toggle.innerHTML=icon(hidden?"panelRight":"panelLeft",20)+`<span>${label}</span>`;
+  toggle.innerHTML=icon(hidden?"panelRight":"panelLeft",22);
 }
 function toggleSidebar(){
   sidebarChoice=document.body.classList.contains("sidebarHidden")?"shown":"hidden";
@@ -189,7 +190,6 @@ function sidebar(){
   if(!$("#bar .schedule")){
     $("#bar").innerHTML=`${btn("menu","Menu","menu","only quiet mobile")}
       <button type="button" class="sidebarToggle" data-do="sidebar" aria-controls="sidebar"></button>
-      <div class="crumb">${icon("dns",17)} <span>Home network</span></div>
       <div class="right"><span class="schedule"><i></i><span></span></span><span id="scanControl"></span></div>`;
     const toggle=$('#bar [data-do="menu"]');
     toggle.setAttribute("aria-controls","sidebar");toggle.setAttribute("aria-expanded","false");
@@ -290,10 +290,6 @@ function results(){
 function timeline(items){
   return items.length?`<div class="panel timeline">${items.map(e=>`<div class="event" data-anchor="event-${e.id}"><div><b>${esc(e.kind)}</b> ${e.site?`<a href="#site/${e.site}">${esc(e.ip?e.ip+":"+e.port:"Details")}</a>`:""}<p>${esc(e.message)}</p></div><small>${date(e.ts)}</small></div>`).join("")}</div>`:empty("No changes yet");
 }
-function preview(s,doc){
-  return (doc&&db.settings.previews?`<div class="snapshot"><small>Page excerpt</small><iframe sandbox="" tabindex="-1" title="Static page preview" srcdoc="${esc(`<!doctype html><meta charset="utf-8"><style>body{font:18px Arial;color:#1f3651;background:white;padding:26px;overflow:hidden;overflow-wrap:anywhere}a{color:#206fce}button,.field{display:block;margin:10px;padding:12px;border:1px solid #b1c3d5;border-radius:5px}header,nav{padding:16px;background:#e3f3ff}table{border-collapse:collapse}td,th{padding:6px;border:1px solid #dee7ef}</style>`+doc)}"></iframe></div>`:
-  `<div class="fallback">${logo(s)}<strong>${esc(nameOf(s))}</strong><small>${statusOf(s)===401?"Sign-in required":"No page excerpt available"}</small></div>`);
-}
 function textField(k,label,value,opts=""){
   return `<label>${esc(label)}<input name="${k}" value="${esc(value)}" ${opts}></label>`;
 }
@@ -309,7 +305,7 @@ async function details(s){
   return `<a class="back" href="#${previous||"history"}">${icon("back")} Directory</a>
     <div class="heading"><div><h1>${esc(nameOf(s))}</h1>${s.label?`<p class="named">${esc(s.label)}</p>`:""}${endpoint(s,s.landing||s.url)}</div>${controls(s)}</div>
     <div class="split"><section class="panel"><div class="section">${badge(s)}${btn("recheck","Check now","scan","",s.id)}</div>
-      ${db.settings.previews?`<div class="shotBox" id="detailPicture" data-id="${s.id}">${preview(s,detail.preview)}</div>`:""}
+      ${db.settings.previews?`<div class="shotBox" id="detailPicture" data-id="${s.id}"><small role="status">Loading preview…</small></div>`:""}
       ${reverseLabel(s)}<dl>${[["First seen",date(s.first)],["Last seen",date(s.last)],["Last checked",date(s.checked)],
       ["Last HTTP status",statusOf(s)+" · "+(s.landing_mime||s.mime||"No type")],...(s.landing?[["Original address",s.url],["Original response","HTTP "+s.code]]:[]),["Response time",s.latency==null?"Unknown":s.latency+" ms"],
       ["Successful checks",`${s.successes} of ${s.checks}`],["Scheduled",s.monitored&&db.settings.scheduled&&db.ready?"Yes":"No"]].map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>

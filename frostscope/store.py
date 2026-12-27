@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS host_seen(
  ip TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS screenshots(
  site INTEGER PRIMARY KEY, url TEXT NOT NULL, captured INTEGER, attempt INTEGER,
- image BLOB, blocked INTEGER DEFAULT 0, error TEXT DEFAULT '');
+ image BLOB, blocked INTEGER DEFAULT 0, error TEXT DEFAULT '', source TEXT DEFAULT 'legacy');
 CREATE TABLE IF NOT EXISTS unifi_state(
  controller TEXT PRIMARY KEY, checked INTEGER, success INTEGER, error TEXT, notice TEXT, sites INTEGER);
 CREATE TABLE IF NOT EXISTS unifi_clients(
@@ -228,6 +228,8 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.open() as db:
             db.executescript(SCHEMA)
+            if "source" not in {r["name"] for r in db.execute("PRAGMA table_info(screenshots)")}:
+                db.execute("ALTER TABLE screenshots ADD COLUMN source TEXT DEFAULT 'legacy'")
             present = {row["name"] for row in db.execute("PRAGMA table_info(sites)")}
             for column, kind in (("landing_code", "INTEGER"), ("landing_mime", "TEXT")):
                 if column not in present:

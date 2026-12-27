@@ -36,7 +36,7 @@ async function loadNetwork(){
 
 const networkFocused=()=>document.body.classList.contains("networkFocus");
 function focusButton(){
-  return networkFocused()?btn("devices-focus","Exit focus","shrink","primary"):btn("devices-focus","Focus view","expand");
+  return networkFocused()?btn("devices-focus","Exit focus","shrink","only primary"):btn("devices-focus","Focus view","expand","only");
 }
 function setNetworkFocus(active){
   if(active===networkFocused())return;

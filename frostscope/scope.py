@@ -22,6 +22,7 @@ DEFAULTS = {
     "previews": True,
     "screenshot_mode": "hover",
     "screenshot_hours": 24,
+    "screenshot_auto_trust": False,
     "pihole": False,
     "unifi": False,
     "services": False,

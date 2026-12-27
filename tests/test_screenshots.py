@@ -1,5 +1,8 @@
+import gzip
+import struct
 import tempfile
 import unittest
+import zlib
 from unittest.mock import patch
 
 from frostscope import screenshots, store
@@ -94,3 +97,125 @@ class BrowserTests(unittest.TestCase):
         self.c.post("/api/settings", json={"previews": False})
         with self.images.store.open() as db:
             self.assertFalse(db.execute("SELECT * FROM screenshots").fetchall())
+
+    def test_appliance_assets_are_not_actions(self):
+        for kind, path in (
+            ("script", "res/jquery_api/lib/jquery.js"),
+            ("stylesheet", "res/jquery_api/dist/theme.css"),
+            ("xhr", "res/i18n/en/messages.js"),
+            ("image", "res/images/i_password.png"),
+            ("image", "res/images/input_password.png"),
+            ("image", "res/images/loginBtn_enable.png"),
+        ):
+            self.assertTrue(screenshots.resource(URL, URL + path, kind), path)
+        for kind, path in (
+            ("xhr", "res/jquery_api/list.json"),
+            ("script", "res/jquery_api/api/theme.js"),
+            ("script", "res/jquery_api/reset.js"),
+            ("image", "res/images/i_password.png?token=example"),
+            ("image", "res/images/i_password.png?foo=1"),
+            ("image", "api/images/loginBtn_enable.png"),
+            ("image", "res/images/enable.png"),
+        ):
+            self.assertFalse(screenshots.resource(URL, URL + path, kind), path)
+
+    def test_tls_setting_defaults_off_and_changes_reset_failure_delay(self):
+        self.assertIs(self.c.get("/api/state").json["settings"]["screenshot_auto_trust"], False)
+        self.assertEqual(
+            self.c.post("/api/settings", json={"screenshot_auto_trust": "true"}).status_code, 400
+        )
+        landing = "https://" + IP + "/ui,/login.html"
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE sites SET code=302,landing=?,landing_code=200", (landing,))
+        self.render.side_effect = screenshots.CaptureError("Certificate verification failed.")
+        self.assertTrue(self.c.post(PREVIEW, json={}).json["busy"])
+        with self.images.lock:
+            self.assertIn("Certificate verification", self.c.get(PREVIEW).json["error"])
+        self.assertIs(self.render.call_args.args[-1], False)
+        self.assertEqual(self.render.call_args.args[0], landing)
+        self.render.side_effect = None
+        for trust in [True, False]:
+            self.assertEqual(
+                self.c.post("/api/settings", json={"screenshot_auto_trust": trust}).status_code, 200
+            )
+            self.assertTrue(self.c.post(PREVIEW, json={"force": True}).json["busy"])
+            with self.images.lock:
+                self.assertEqual(self.c.get(IMAGE).data, self.render.return_value)
+            self.assertIs(self.render.call_args.args[-1], trust)
+
+    def test_verified_and_opt_in_tls_are_separate(self):
+        url = "https://" + IP + "/"
+        with patch.object(screenshots.http.client, "HTTPSConnection") as connection:
+            connection.return_value.getresponse.return_value.status = 200
+            connection.return_value.getresponse.return_value.getheader.side_effect = lambda k, d="": {
+                "Content-Type": "text/html",
+                "Content-Encoding": "gzip",
+            }.get(k, d)
+            connection.return_value.getresponse.return_value.read.return_value = gzip.compress(
+                b"<html>Example</html>"
+            )
+            for trust in (False, True, False):
+                self.assertEqual(
+                    screenshots.fetch(url, "document", 1, trust)[1], b"<html>Example</html>"
+                )
+                tls = connection.call_args.kwargs["context"]
+                self.assertEqual(tls.check_hostname, not trust)
+                self.assertEqual(
+                    tls.verify_mode,
+                    screenshots.ssl.CERT_NONE if trust else screenshots.ssl.CERT_REQUIRED,
+                )
+
+    def test_solid_color_capture_cannot_replace_the_last_image(self):
+        # Black and white screens can use any of the five PNG row filters.
+        header = struct.pack(">IIBBBBB", 1280, 800, 8, 2, 0, 0, 0)
+
+        def image(lines):
+            def chunk(name, content):
+                return (
+                    struct.pack(">I", len(content))
+                    + name
+                    + content
+                    + struct.pack(">I", zlib.crc32(name + content))
+                )
+
+            return (
+                screenshots.PNG
+                + chunk(b"IHDR", header)
+                + chunk(b"IDAT", zlib.compress(lines))
+                + chunk(b"IEND", b"")
+            )
+
+        lines = b"".join(bytes([i % 5]) + bytes(1280 * 3) for i in range(800))
+        self.assertTrue(screenshots.blank_image(image(lines)))
+        self.assertFalse(screenshots.blank_image(image(lines[:-1] + b"X")))
+        with self.assertRaises(ValueError):
+            screenshots.blank_image(image(lines[:-1]))
+
+    def test_upload_is_scoped_and_pinned_until_removed(self):
+        raw = struct.pack(">HH", 2, 1) + bytes([120, 80, 60, 255, 1, 2, 3, 255])
+
+        def upload(content):
+            return self.c.post(IMAGE, data=content, content_type="application/octet-stream")
+
+        self.available.return_value = False
+        self.assertEqual(upload(b"").status_code, 400)
+        self.assertEqual(upload(raw + b"extra").status_code, 400)
+        self.assertEqual(upload(struct.pack(">HH", 1601, 1) + bytes(1601 * 4)).status_code, 400)
+        self.assertEqual(self.c.post(IMAGE, json={}).status_code, 415)
+        self.assertTrue(upload(raw).json["uploaded"])
+        img = self.c.get(IMAGE)
+        self.assertEqual(img.mimetype, "image/png")
+        self.assertEqual(img.data[16:24], struct.pack(">II", 2, 1))
+        self.assertEqual(zlib.decompress(img.data[41:-16]), bytes([0, 120, 80, 60, 1, 2, 3]))
+        self.available.return_value = True
+        self.assertFalse(self.c.post(PREVIEW, json={"force": True}).json["eligible"])
+        self.render.assert_not_called()
+        self.assertFalse(self.c.post(PREVIEW, json={"blocked": False}).json["uploaded"])
+        self.assertEqual(self.c.get(IMAGE).status_code, 404)
+        self.c.post(PREVIEW, json={"blocked": True})
+        self.assertEqual(upload(raw).status_code, 400)
+        self.c.post(PREVIEW, json={"blocked": False})
+        self.c.post("/api/settings", json={"exclude": IP})
+        self.assertEqual(upload(raw).status_code, 400)
+        self.c.post("/api/settings", json={"exclude": "", "previews": False})
+        self.assertEqual(upload(raw).status_code, 400)

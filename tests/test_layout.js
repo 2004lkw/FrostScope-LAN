@@ -38,6 +38,8 @@ test("wide sidebar preference survives a reload and overrides the screen default
   const saved = new Map();
   const desktop = dashboard(saved);
   assert.equal(desktop.toggle["aria-expanded"],"true");
+  assert.match(desktop.toggle.innerHTML,/^<svg/);
+  assert.doesNotMatch(desktop.toggle.innerHTML,/<span|sidebar/);
   desktop.app.toggleSidebar();
   const next = dashboard(saved);
   assert.equal(next.toggle["aria-label"],"Show sidebar");
@@ -68,7 +70,8 @@ test("focus is temporary, preserves the sidebar choice and lets dialogs handle E
   const {app, classes, events, elements, focus} = dashboard(saved);
   app.toggleSidebar();
   await app.deviceAction("devices-focus");
-  assert.match(focus.outerHTML,/Exit focus/);
+  assert.match(focus.outerHTML,/aria-label="Exit focus"/);
+  assert.doesNotMatch(focus.outerHTML,/<span/);
   assert.match(app.networkActions(),/Exit focus/);
   const escape = () => events.keydown({key:"Escape",preventDefault(){}});
   elements["#modal"].open=true;
@@ -77,7 +80,8 @@ test("focus is temporary, preserves the sidebar choice and lets dialogs handle E
   elements["#modal"].open=false;
   escape();
   assert.ok(!classes.has("networkFocus"));
-  assert.match(focus.outerHTML,/Focus view/);
+  assert.match(focus.outerHTML,/aria-label="Focus view"/);
+  assert.doesNotMatch(focus.outerHTML,/<span/);
   assert.deepEqual([...saved.values()],["hidden"]);
 });
 

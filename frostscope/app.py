@@ -225,6 +225,7 @@ def create(directory_path=None, password=None, scheduler=False):
                 pingInfo=reachability.diagnosis() if cfg["ping"] else None,
                 pluginBusy=plugin.lock.locked(),
                 browser=pictures.available(),
+                browserVersion=pictures.version,
                 addresses=len(addresses),
                 subnets=sorted(
                     {ip.rsplit(".", 1)[0] for ip in addresses},
@@ -329,6 +330,14 @@ def create(directory_path=None, password=None, scheduler=False):
                     block=data.get("blocked"),
                 )
             )
+
+    @app.post("/api/sites/<int:sid>/screenshot")
+    def save_screenshot(sid):
+        if request.mimetype != "application/octet-stream":
+            abort(415)
+        png = screenshots.upload_png(request.get_data(cache=False))
+        with jobs.lock, store.open(True) as db:
+            return jsonify(pictures.save_uploaded(db, sid, png))
 
     @app.get("/api/sites/<int:sid>/screenshot")
     def screenshot(sid):
@@ -440,9 +449,22 @@ def create(directory_path=None, password=None, scheduler=False):
             if not cfg["previews"]:
                 db.execute("UPDATE sites SET preview=''")
             if any(
-                cfg[k] != old[k] for k in ("ranges", "ports", "exclude", "previews", "screenshot_mode")
+                cfg[k] != old[k]
+                for k in (
+                    "ranges",
+                    "ports",
+                    "exclude",
+                    "previews",
+                    "screenshot_mode",
+                    "screenshot_auto_trust",
+                )
             ):
                 pictures.invalidate()
+            if cfg["screenshot_auto_trust"] != old["screenshot_auto_trust"]:
+                db.execute(
+                    """UPDATE screenshots SET attempt=NULL,error=''
+                    WHERE url LIKE 'https://%' AND source!='upload' AND blocked=0"""
+                )
             if not cfg["previews"] or cfg["screenshot_mode"] == "off":
                 db.execute("DELETE FROM screenshots")
             if (
