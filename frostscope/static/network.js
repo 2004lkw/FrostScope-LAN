@@ -21,8 +21,8 @@ function within(net,ip){
 // address pages, splitting any page that would overlap an explicit subnet.
 function networkGroups(items,masks=[]){
   const parts=masks.map(bounds), nets=new Set(masks);
-  for(const {ip} of items){
-    const n=sortIp(ip);
+  for(const {ip,order} of items){
+    const n=order??sortIp(ip);
     if(parts.some(p=>includesIp(p,n)))continue;
     let start=n-n%256, size=256, prefix=24;
     while(parts.some(p=>p.start>=start&&p.start<start+size)){
@@ -31,29 +31,40 @@ function networkGroups(items,masks=[]){
     }
     nets.add(prefix===24?pageOf(ip):ipText(start)+"/"+prefix);
   }
-  return [...nets].sort((a,b)=>bounds(a).start-bounds(b).start);
+  return [...nets].sort((a,b)=>bounds(a).start-bounds(b).start||bounds(a).prefix-bounds(b).prefix);
+}
+// Nested saved networks stay in the selector. Overview cards cover each IP once.
+function mapPages(){
+  if(mapSubnet!=="all")return [mapSubnet];
+  let end=-1;
+  return networkNets.filter(net=>{
+    const range=bounds(net);
+    if(range.end<=end)return false;
+    end=range.end;
+    return true;
+  });
 }
 function subnetPath(net,nets=networkNets){
-  if(net==="all"||nets.includes(net))return [];
+  if(net==="all")return [];
   const sub=bounds(net);
-  const root=nets.find(item=>{
+  const root=nets.findLast(item=>{
     const parent=bounds(item);
-    return sub.start>=parent.start&&sub.end<=parent.end;
+    return sub.size<parent.size&&sub.start>=parent.start&&sub.end<=parent.end;
   });
   if(!root)return [];
   const trail=[root];
-  for(let p=childPrefix(bounds(root).prefix);p<sub.prefix&&p<=24;p=childPrefix(p)){
+  for(let p=childPrefix(bounds(root).prefix);p<sub.prefix&&p<=24;p+=8){
     const size=2**(32-p);
     trail.push(ipText(sub.start-sub.start%size)+"/"+p);
   }
   return trail;
 }
-const childPrefix = p => Math.min(24,(Math.floor(p/8)+1)*8);
+const childPrefix = p => Math.min(32,(Math.floor(p/8)+1)*8);
 const validSubnet = net => net==="all"||networkNets.includes(net)||subnetPath(net).length>0;
 function subnetOptions(selected,nets=networkNets){
   const extra=selected==="view"||selected==="all"||nets.includes(selected)?[]:
     [...subnetPath(selected,nets).slice(1),selected];
-  return opt("all","All networks",selected)+[...nets,...extra].map(net=>opt(net,netLabel(net),selected)).join("");
+  return opt("all","All networks",selected)+[...new Set([...nets,...extra])].map(net=>opt(net,netLabel(net),selected)).join("");
 }
 function mapRecord(ip){
   const stored=hosts.get(ip);
@@ -74,7 +85,7 @@ function pingLabel(h) {
 function addressLabel(h) {
   if (h.block) return h.label;
   if (h.excluded) return [h.ip,h.device_name,"Excluded"].filter(Boolean).join(" · ");
-  return [h.ip,h.device_name,insightText(h),...(h.labels||[]),h.hostname,...(h.dns_aliases||[]),pingLabel(h),h.web.length ? "Web " + h.web.map(w=>w.port).join(", ") : "",
+  return [h.ip,h.device_name,h.imported_name,insightText(h),...(h.labels||[]),h.hostname,...(h.dns_aliases||[]),pingLabel(h),h.web.length ? "Web " + h.web.map(w=>w.port).join(", ") : "",
     ...h.services.map(s=>s.name+" "+s.port)].filter(Boolean).join(" · ");
 }
 
@@ -116,8 +127,9 @@ function subnetData(net) {
   let quiet=0,longest=0,last=0,previous=-2,online=0,eligible=0;
   // The API returns numeric address order. Missing and excluded rows break a gap.
   for (const h of hosts.values()) {
-    const n=sortIp(h.ip);
-    if(!includesIp(range,n))continue;
+    const n=h.order??sortIp(h.ip);
+    if(n>=range.end)break;
+    if(n<range.start)continue;
     const index=Math.floor((n-range.start)/step);
     if(aggregate)addresses[index].push(h);
     else addresses[index]=h;
@@ -170,7 +182,7 @@ function subnetCard(net) {
 }
 
 function networkCards() {
-  const list = mapSubnet === "all" ? networkNets : [mapSubnet];
+  const list = mapPages();
   const all = mapSubnet === "all" && list.length > 1;
   return `<div class="subnetCards ${all?"":"single"}">${list.slice(0,mapLimit).map(subnetCard).join("")}</div>
     ${list.length>mapLimit?btn("network-more","Show more subnets","plus"):""}`;
@@ -213,7 +225,7 @@ function networkView() {
 function refreshNetworkMap() {
   const selector = $("#mapSubnet");
   if (!selector || selector.value!==mapSubnet || $(".snapshotBar")) return false;
-  const list = mapSubnet==="all" ? networkNets : [mapSubnet];
+  const list = mapPages();
   const cards = document.querySelectorAll("#mapContent .subnetCard");
   if (cards.length!==Math.min(mapLimit,list.length) ||
       (list.length>mapLimit)!==!!$('[data-do="network-more"]')) return false;
@@ -262,6 +274,7 @@ function networkDetails(ip) {
   const web=h.web.map(siteAt).filter(Boolean);
   const names=(h.labels||[]).filter(label=>label!==h.device_name);
   showDialog(ip, `<div class="hostDetail"><div class="row wrap">${deviceStar(ip)}${deviceName(h)}${names.length?`<p>${esc(names.join(" · "))}</p>`:""}</div>
+    ${importLabel(h)}
     <div class="row wrap"><span class="pill ${h.status==="Responding"?"online":""}">${h.status}</span>
     ${h.excluded?"":esc(pingLabel(h))}</div>
     ${h.last_seen?`<small>First seen ${esc(date(h.first_seen))} · Last seen ${esc(date(h.last_seen))}</small>`:""}
@@ -269,8 +282,8 @@ function networkDetails(ip) {
     ${h.dns_aliases?.length?`<h3>Saved Pi-hole names</h3>${esc(h.dns_aliases.join(" · "))}`:""}
     ${insightDetails(h)}
     ${h.checked?`<small>Checked ${esc(date(h.checked))} · Last reply ${esc(date(h.last))}</small>`:""}
-    ${h.excluded?"":`<h3>Websites</h3>${web.map(s=>`<div class="event"><div class="row">${snapshot?"":btn("devices-site",(s.favorite?"Remove favorite website ":"Favorite website ")+s.port,"star","only quiet "+(s.favorite?"gold":""),s.id)}${webAt(s,s.label||nameOf(s))}</div>${snapshot?`<span>Port ${s.port}</span>`:`<a href="#site/${s.id}" data-do="close">Port ${s.port} · Details</a>`}</div>`).join("")||"<small>No responding websites</small>"}
-    ${servicesOn()?`<h3>Services</h3>${h.services.map(s=>`<div class="event"><b>${esc(s.name)}</b><span>${s.port}/${s.transport} · ${s.transport==="UDP"?"SNMPv3 reply":"TCP open"}</span></div>`).join("")||"<small>No responding services</small>"}`:""}`}
+    ${h.excluded?"":`<h3>Websites</h3>${web.map(s=>`<div class="event"><div class="row">${snapshot?"":btn("devices-site",(s.favorite?"Remove favorite website ":"Favorite website ")+s.port,"star","only quiet "+(s.favorite?"gold":""),s.id)}${webAt(s,s.label||nameOf(s))}${snapshot?"":noteButton(s)}</div>${snapshot?`<span>Port ${s.port}</span>`:`<a href="#site/${s.id}" data-do="close">Port ${s.port} · Details</a>`}</div>`).join("")||"<small>No responding websites</small>"}
+    ${servicesOn()?`<h3>Services</h3>${h.services.map(s=>`<div class="event"><div class="row"><b>${esc(s.name)}</b>${snapshot?"":noteButton(s)}</div><span>${s.port}/${s.transport} · ${s.transport==="UDP"?"SNMPv3 reply":"TCP open"}</span></div>`).join("")||"<small>No responding services</small>"}`:""}`}
   </div>`);
 }
 

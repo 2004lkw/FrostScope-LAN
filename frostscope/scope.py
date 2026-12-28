@@ -58,7 +58,7 @@ def items(value):
     return [s for s in re.split(r"[\s,]+", value.strip()) if s]
 
 
-def map_prefixes(value):
+def map_prefixes(value, *, roots_only=False):
     """Canonical IPv4 boundaries for inventory only. Never expand a prefix to hosts."""
     parts = items(value)
     if any("/" not in part for part in parts):
@@ -67,6 +67,8 @@ def map_prefixes(value):
         nets = sorted({IPv4Network(part, strict=False) for part in parts})
     except ValueError:
         raise ValueError("Check the network map CIDRs. Use an IPv4 address and prefix length.") from None
+    if not roots_only:
+        return nets
     roots = []
     for net in nets:
         if not roots or not net.subnet_of(roots[-1]):
@@ -79,7 +81,7 @@ class Inventory:
 
     def __init__(self, cfg):
         self.targets = ips(cfg["ranges"])
-        self.prefixes = map_prefixes(cfg.get("map_networks", ""))
+        self.prefixes = map_prefixes(cfg.get("map_networks", ""), roots_only=True)
         self.starts = [int(n.network_address) for n in self.prefixes]
         self.excluded = blocked(cfg["exclude"])
 

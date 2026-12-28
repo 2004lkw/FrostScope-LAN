@@ -112,7 +112,7 @@ function matrix(){
     const color=!n.online?"":conflict?"offline":present?"online":"missing";
     return `<td><span class="pill ${color}">${label}</span>${!n.online&&n.last?"<small>Last known</small>":""}</td>`;
   };
-  const action=i=>info.busy?"":`<div class="row wrap">${btn("dns-edit","Edit",null,"quiet",i)}
+  const action=i=>info.busy?"":`<div class="row wrap">${noteButton(info.records[i])}${btn("dns-edit","Edit",null,"quiet",i)}
        ${btn("dns-delete","Delete",null,"quiet danger",i)}</div>`;
   return `<div class="section"><small>${num(rows.length)} ${rows.length===1?"record":"records"} · ${num(ui.picked.size)} selected</small></div>
     <div class="tablebox"><table><thead><tr><th><input id="dnsSelect" type="checkbox" aria-label="Select visible records"

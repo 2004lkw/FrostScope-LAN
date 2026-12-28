@@ -5,6 +5,7 @@ const num=v=>Number(v).toLocaleString();
 const date=v=>v?new Date(v*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Never";
 const age=v=>{let d=Math.max(0,Date.now()/1000-v);return !v?"Never":d<60?"Just now":d<3600?Math.floor(d/60)+" min ago":d<86400?Math.floor(d/3600)+" hr ago":Math.floor(d/86400)+" days ago"};
 const paths={
+ "tri-action":"M5 3h14v12l-6 6H5zM13 21v-6h6M8 7h8M8 11h6",
  pencil:"M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4",
  copy:"M9 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2ZM16 5V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2",
  unifi:"M3 8q9-8 18 0M6 12q6-6 12 0M9 16q3-3 6 0M11 20h2",
@@ -91,7 +92,7 @@ function lock(){
   siteReturn=null;page="";
   setNetworkFocus(false);
   setMenu(false);
-  resetDNS();resetInsights();hosts.clear();snapshot=null;historyPage=[];$("#page").replaceChildren();$("#modal").replaceChildren();
+  triUI=triDefaults();importedList=null;resetDNS();resetInsights();hosts.clear();snapshot=null;historyPage=[];$("#page").replaceChildren();$("#modal").replaceChildren();
   db=null;$("#app").hidden=true;$("#access").hidden=false;$("#modal").close();hidePreview();$("#login input:enabled").focus();
 }
 async function api(path,data,file=false){
@@ -172,7 +173,7 @@ function sidebar(){
   if(rail.dataset.layout!==layout){
     const scroll=rail.scrollTop;
     const links=[...(db.settings.homepage?[["home","Home"]]:[]),["devices","Full network"],
-      ["network","Network map"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
+      ["network","Network map"],["tri-action","Tri-Action"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
       ["scan","Targeted scan"],...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[]),...(db.settings.unifi?[["unifi","UniFi Insights"]]:[])];
     const nav=([k,t])=>`<a href="#${k}">${icon(k)}${t}${k==="sites"?'<small id="websiteCount"></small>':""}</a>`;
     const item=link=>{
@@ -272,7 +273,7 @@ function heading(title,sub,actions=""){
   return `<div class="heading"><div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div>${actions}</div>`;
 }
 function controls(s){
-  return `<div class="actions">${db.settings.previews?btn("shot-view","Preview website","eye","only quiet",s.id):""}${btn("favorite",s.favorite?"Remove favorite":"Add favorite","star","only quiet "+(s.favorite?"gold":""),s.id)}${btn("detail","View details","detail","only quiet",s.id)}${btn("exclude",s.excluded?"Resume checks":"Do not scan again","ban","only quiet "+(s.excluded?"red":""),s.id)}</div>`;
+  return `<div class="actions">${db.settings.previews?btn("shot-view","Preview website","eye","only quiet",s.id):""}${btn("favorite",s.favorite?"Remove favorite":"Add favorite","star","only quiet "+(s.favorite?"gold":""),s.id)}${noteButton(s)}${btn("detail","View details","detail","only quiet",s.id)}${btn("exclude",s.excluded?"Resume checks":"Do not scan again","ban","only quiet "+(s.excluded?"red":""),s.id)}</div>`;
 }
 function card(s,fav=false){
   return `<article data-key="${s.id}" data-anchor="${fav?"fav":"site"}-${s.id}" draggable="${fav}" class="card"><div class="row">${logo(s)}<div class="crop">${endpoint(s,nameOf(s))}${s.label?`<small class="named">${esc(s.label)}</small>`:""}<small title="${esc(addressOf(s))}">${esc(addressOf(s))}</small>${reverseLabel(s)}</div></div><div class="section">${badge(s)}${controls(s)}</div></article>`;
@@ -311,7 +312,7 @@ function area(k,label,value,lines=3){
 function toggle(k,label,desc){
   return `<label class="toggle"><span>${label}${desc?`<small>${desc}</small>`:""}</span><input type="checkbox" name="${k}" ${db.settings[k]?"checked":""}></label>`;
 }
-const originLabels={home:"Home",sites:"Websites",devices:"Full network",network:"Network map",
+const originLabels={"tri-action":"Tri-Action",home:"Home",sites:"Websites",devices:"Full network",network:"Network map",
   history:"All-time seen",activity:"Activity",runs:"Scan history",dns:"Pi-hole Sync",unifi:"UniFi Insights",services:"Services"};
 function siteOrigin(){
   const source=siteReturn?.page;
@@ -338,7 +339,9 @@ async function details(s){
       <div class="strip">${detail.recent.slice().reverse().map(x=>`<i class="${x.state}" title="${date(x.started)} · ${x.code||"No response"}"></i>`).join("")}</div>
     </section><form class="panel" id="edit" data-key="${s.id}"><h2>Personalize</h2>
       ${textField("label","Custom name",s.label,'maxlength="90"')}${textField("category","Category",s.category,'maxlength="40"')}
-      ${area("notes","Notes",s.notes,5)}<button class="primary">Save details</button></form></div>
+      <button class="primary">Save details</button>
+      <section class="siteNote"><div class="section"><h3>Admin note</h3>${noteButton(s,false)}</div>
+        ${s.notes?`<p>${esc(s.notes)}</p>`:""}</section></form></div>
     <section><h2>Site history</h2>${timeline(detail.events)}</section>`;
 }
 function updateWarning(b){
@@ -410,7 +413,7 @@ function serviceRow(s){
     <td class="mono">${s.port}/${s.transport}</td>
     <td><span class="pill ${status}"><i></i>${esc(checkLabel(s.state))}</span>${inactive}</td>
     <td title="First seen ${esc(date(s.first))} · Last seen ${esc(date(s.last))}">${esc(age(s.last))}</td>
-    <td title="${esc(date(s.checked))}">${esc(age(s.checked))}</td></tr>`;
+    <td title="${esc(date(s.checked))}">${esc(age(s.checked))}</td><td>${noteButton(s)}</td></tr>`;
 }
 
 async function servicesView(){
@@ -430,7 +433,7 @@ async function servicesView(){
   return listHeading("Services",actions,num(items.length)+" "+(items.length===1?"result":"results"))+
     `<section><div class="toolbar">${select("serviceType","Service",serviceNames,serviceType)}
       ${select("serviceState","Availability",options,serviceState)}</div>
-    ${items.length?`<div class="tablebox"><table><thead><tr><th>Device</th><th>Service</th><th>Port</th><th>Result</th><th>Last seen</th><th>Checked</th></tr></thead><tbody>
+    ${items.length?`<div class="tablebox"><table><thead><tr><th>Device</th><th>Service</th><th>Port</th><th>Result</th><th>Last seen</th><th>Checked</th><th>Note</th></tr></thead><tbody>
     ${items.map(serviceRow).join("")}</tbody></table></div>`:noMatches}</section>`;
 }
 
@@ -463,6 +466,10 @@ function settingsView(){
   <div class="row wrap">${btn("export-data","Export data","download","primary")}<a class="button" href="/api/backup" download>${icon("download")}Backup database</a></div>
   <small>Choose a report, rows and columns for CSV or HTML.</small>
   <details><summary>Import CSV</summary>
+    <label>Device inventory<input id="deviceFile" type="file" accept=".csv"></label>
+    <p>Use an IP address column and an optional Device name column. This adds records to saved networks and preserves custom names. Up to 65,536 rows and 5 MB per file.</p>
+    <div class="row wrap">${btn("import-devices","Import devices","plus")}
+    ${db.importedDevices?btn("clear-devices","Remove imported list ("+num(db.importedDevices)+")",null,"quiet danger"):""}</div>
     <label>Website report<input id="upload" type="file" accept=".csv"></label>
     ${btn("import","Import CSV","plus")}</details>
   <div class="clearInventory"><p>Start fresh while keeping settings, exclusions and saved backups.</p>${btn("reset-inventory","Clear inventory and history","ban","danger")}</div>
@@ -548,7 +555,7 @@ async function render(keep=false,live=false){
   deferredPage=false;
   hidePreview();
   let [to,id]=location.hash.slice(1).split("/");
-  if(!["home","sites","devices","network","history","settings","activity","runs","logs","site","scan","dns","unifi","services"].includes(to)||
+  if(!["home","sites","devices","network","tri-action","history","settings","activity","runs","logs","site","scan","dns","unifi","services"].includes(to)||
     (to==="services"&&!db.settings.services)||(to==="dns"&&!db.settings.pihole)||(to==="unifi"&&!db.settings.unifi)||(to==="home"&&!db.settings.homepage)){
     to=db.settings.homepage?"home":"sites";
   }
@@ -569,7 +576,7 @@ async function render(keep=false,live=false){
   sidebar();
   if(page==="network"||(page==="home"&&db.deviceFavorites.length))await loadNetwork();
   if(token!==renderId)return;
-  const content=page==="logs"?logsView():page==="settings"?settingsView():page==="activity"?heading("Activity","Latest discoveries and status changes.")+timeline(db.events):
+  const content=page==="tri-action"?await triView():page==="logs"?logsView():page==="settings"?settingsView():page==="activity"?heading("Activity","Latest discoveries and status changes.")+timeline(db.events):
     page==="runs"?runs():page==="site"?await details(find(id)):page==="scan"?targeted():page==="devices"?await devicesView():page==="network"?null:page==="services"?await servicesView():page==="dns"?await dns():page==="unifi"?await insightsView():directoryView(page==="home");
   if(token!==renderId||!db)return;
   if(live&&livePaused()){deferredPage=true;return}
@@ -584,6 +591,8 @@ async function render(keep=false,live=false){
   }
   if($("#results"))results();
   if($("#deviceRows"))deviceRows();
+  if(page==="tri-action")triResults();
+  if(triUI.jump)triFocus();
   if(restore)restore();
   if(returning){
     returning.restore();
@@ -609,6 +618,7 @@ async function start(target){
 }
 async function action(b){
   const op=b.dataset.do,id=b.dataset.id,s=find(id);
+  if(op.startsWith("tri-"))return triAction(op,id);
   if(op.startsWith("shot-"))return shotAction(op,id);
   if(op.startsWith("dns-"))return dnsAction(op,id);
   if(op==="edit-name"&&!asking)return editName(b);
@@ -656,6 +666,24 @@ async function action(b){
     case "recheck":await start({ranges:s.ip,ports:String(s.port)});break;
     case "stop":await api("stop",{});notice("Stopping after in-flight checks");break;
     case "export":exportDialog("websites");break;
+    case "import-devices":case "clear-devices":{
+      const add=op==="import-devices";
+      let data={confirmation:"REMOVE LIST"};
+      if(add){
+        const file=$("#deviceFile").files[0];
+        if(!file)throw new Error("Choose a device inventory CSV.");
+        data=new FormData();data.append("csv",file);
+      }else if(!confirm("Remove the entire imported device list? Custom names, favorites, checks and saved history will stay."))return;
+      const r=await api("network/imports",data);
+      importedList=null;
+      await refresh();
+      $("#deviceFile").value="";
+      const button=$('[data-do="clear-devices"]');
+      if(button)button.remove();
+      if(db.importedDevices)b.insertAdjacentHTML("afterend",btn("clear-devices","Remove imported list ("+num(db.importedDevices)+")",null,"quiet danger"));
+      notice(num(r.count)+(add?" inventory records added or updated":" imported records removed"));
+      break;
+    }
     case "import":{
       const f=$("#upload").files[0];if(!f)throw new Error("Choose a CSV report to import.");
       const data=new FormData();data.append("csv",f);
@@ -714,8 +742,10 @@ document.addEventListener("submit",async e=>{
       f.reset();$("#modal").close();notice("Passphrase changed");
     }else if(f.id==="inventoryReset"){
       await api("inventory/reset",{confirmation:data.confirmation});
-      f.reset();$("#modal").close();visible=[];snapshot=null;hosts.clear();filter=net=query="";siteReturn=null;serviceState="reachable";serviceType="all";
+      f.reset();$("#modal").close();triUI=triDefaults();visible=[];snapshot=null;hosts.clear();filter=net=query="";siteReturn=null;serviceState="reachable";serviceType="all";
       await reload();notice("Inventory and history cleared. Settings and backups kept.");
+    }else if(f.id==="triEdit"){
+      await triUpdate(f.dataset.key,{...data,action:"save",revision:f.dataset.revision},"Admin note saved");
     }else if(f.id==="consoleForm"){
       await saveConsole(f);
     }else if(f.id==="dnsEntry"){
@@ -773,13 +803,16 @@ setInterval(async()=>{
     const old=db,past=snapshot;await refresh();
     const insightsChanged=old.settings.unifi!==db.settings.unifi||old.unifiRevision!==db.unifiRevision;
     const namesChanged=old.nameRevision!==db.nameRevision;
-    const inventoryChanged=insightsChanged||namesChanged||old.settings.map_networks!==db.settings.map_networks||old.settings.ranges!==db.settings.ranges||old.deviceFavorites.join()!==db.deviceFavorites.join()||old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||
+    const inventoryChanged=insightsChanged||namesChanged||old.triRevision!==db.triRevision||old.settings.map_networks!==db.settings.map_networks||old.settings.ranges!==db.settings.ranges||old.deviceFavorites.join()!==db.deviceFavorites.join()||old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||
       old.settings.pihole!==db.settings.pihole||old.settings.reverse_dns!==db.settings.reverse_dns||
       (old.pluginBusy&&!db.pluginBusy)||past!==snapshot;
     const resultsChanged=inventoryChanged&&["home","sites","devices","network","history","activity","runs","services"].includes(page);
     const dnsChanged=page==="dns"&&(!db.settings.pihole||insightsChanged||old.active&&!db.active||old.runs[0]?.id!==db.runs[0]?.id||old.pluginBusy||db.pluginBusy||$("#dnsServers")?.ariaBusy==="true");
     const refreshInsights=page==="unifi"&&(insightsChanged||namesChanged||db.unifiBusy||old.unifiBusy||insightsUI.info?.busy);
-    if(resultsChanged||dnsChanged||refreshInsights)deferredPage=true;
+    const triChanged=page==="tri-action"&&(old.triRevision!==db.triRevision||old.active&&!db.active||
+      old.settings.services!==db.settings.services||old.settings.pihole!==db.settings.pihole||old.pluginBusy&&!db.pluginBusy||
+      db.runs[0]?.id!==old.runs[0]?.id);
+    if(resultsChanged||dnsChanged||refreshInsights||triChanged)deferredPage=true;
     await drawLiveResults();
     sidebar();
     if(page==="settings"&&$("#updates")&&!asking&&JSON.stringify(old.updates)!==JSON.stringify(db.updates)){

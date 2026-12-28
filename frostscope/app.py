@@ -23,6 +23,7 @@ from . import (
     services,
     timing,
     transfer,
+    tri_action,
     unifi,
 )
 from .access import Access
@@ -193,6 +194,7 @@ def create(directory_path=None, password=None, scheduler=False):
         with store.open() as db:
             cfg = settings(db)
             sites = directory(db)
+            tri_action.annotate(db, "web", sites)
             addresses = scope.ips(cfg["ranges"])
             for s in sites:
                 s["has_preview"] = bool(s.pop("preview"))
@@ -207,6 +209,8 @@ def create(directory_path=None, password=None, scheduler=False):
                 version=VERSION,
                 sites=sites,
                 nameRevision=get(db, "name_revision", 0),
+                importedDevices=db.execute("SELECT count(*) FROM imported_devices").fetchone()[0],
+                triRevision=get(db, "tri_revision", 0),
                 deviceFavorites=[
                     row[0] for row in db.execute("SELECT ip FROM host_favorites ORDER BY created, rowid")
                 ],
@@ -247,13 +251,33 @@ def create(directory_path=None, password=None, scheduler=False):
         with store.open() as db:
             if not settings(db)["services"]:
                 abort(404)
-            return services.results(
+            data = services.results(
                 db, request.args.get("kind", "all"), request.args.get("availability", "all")
             )
+            tri_action.annotate(db, "service", data["items"])
+            return data
 
     @app.get("/api/services")
     def list_services():
         return jsonify(service_results())
+
+    @app.get("/api/tri-action")
+    def tri_list():
+        with store.open() as db:
+            db.execute("BEGIN")
+            if request.args.get("picker") == "1":
+                return jsonify(tri_action.choices(db, plugin))
+            return jsonify(list(tri_action.entries(db, plugin)))
+
+    @app.route("/api/tri-action/<target>", methods=["GET", "POST"])
+    def tri_item(target):
+        if request.method == "POST":
+            with store.open(True) as db:
+                tri_action.update(db, plugin, target, body())
+            return jsonify(ok=True)
+        with store.open() as db:
+            db.execute("BEGIN")
+            return jsonify(tri_action.lookup(db, plugin, target))
 
     @app.get("/api/network/history")
     def map_runs():
@@ -311,7 +335,37 @@ def create(directory_path=None, password=None, scheduler=False):
     @app.get("/api/network")
     def network_map():
         with store.open() as db:
-            return jsonify(network_history.current(db, plugin))
+            hosts = network_history.current(
+                db, plugin, include_imports=request.args.get("compact") != "1"
+            )
+            tri_action.annotate(
+                db, "service", (service for host in hosts for service in host["services"])
+            )
+            keys = {
+                row["id"]: tri_action.key("web", row)
+                for row in db.execute("SELECT id,ip,port,url,landing FROM sites WHERE state='online'")
+            }
+            for host in hosts:
+                for reference in host["web"]:
+                    reference["triKey"] = keys.get(reference["id"])
+            return jsonify(hosts)
+
+    @app.route("/api/network/imports", methods=["GET", "POST"])
+    def device_list():
+        if request.method != "POST":
+            with store.open() as db:
+                return jsonify(network_history.imported(db))
+        with store.open(True) as db:
+            if "csv" in request.files:
+                count = transfer.import_devices(db, request.files["csv"].read())
+                event(db, None, "Device list imported", f"{count:,} inventory records added or updated")
+            elif body().get("confirmation") == "REMOVE LIST":
+                count = db.execute("DELETE FROM imported_devices").rowcount
+                event(db, None, "Device list removed", f"{count:,} imported records removed")
+            else:
+                raise ValueError("Choose a device list to import or confirm removal.")
+            put(db, "name_revision", get(db, "name_revision", 0) + 1)
+            return jsonify(count=count)
 
     @app.post("/api/services/verify")
     def verify_service():
@@ -404,6 +458,12 @@ def create(directory_path=None, password=None, scheduler=False):
                 if "previous" in data and data["previous"] != old["label"]:
                     raise ValueError("This name has changed. Reload the page before editing it again.")
                 put(db, "name_revision", get(db, "name_revision", 0) + 1)
+            if "notes" in data and data["notes"] != old["notes"]:
+                if db.execute(
+                    "SELECT 1 FROM tri_notes WHERE target=?", (tri_action.key("web", old),)
+                ).fetchone():
+                    raise ValueError("Edit this note in Tri-Action to keep its category and next steps.")
+                put(db, "tri_revision", get(db, "tri_revision", 0) + 1)
             for field, limit in (("label", 90), ("category", 40), ("notes", 1000)):
                 if field in data:
                     db.execute(
@@ -644,7 +704,9 @@ def create(directory_path=None, password=None, scheduler=False):
         with store.open() as db:
             if not settings(db)["pihole"]:
                 abort(404)
-            return jsonify(plugin.view(db))
+            view = plugin.view(db)
+            tri_action.annotate(db, "dns", view["records"])
+            return jsonify(view)
 
     @app.post("/api/pihole", defaults={"manage": False})
     @app.post("/api/pihole/servers", defaults={"manage": True})

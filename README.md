@@ -20,9 +20,11 @@ Keep the HTTP dashboard on a trusted LAN or VPN. For [Docker Compose](docs/insta
 | Full network | Network map |
 | --- | --- |
 | [![Device names, DNS, ping, websites and services grouped by IP](docs/images/full-network.jpg)](docs/images/full-network.jpg) | [![Two sample subnets with color-coded responses](docs/images/network-map.jpg)](docs/images/network-map.jpg) |
-| Search by name, IP or service. | Select an address or revisit a scan from the past 30 days. |
+| Search by name, IP or service. | Zoom from a subnet to an address or revisit a scan from the past 30 days. |
 
 *All screenshots use sample data.*
+
+[Tri-Action](docs/guide.md#tri-action) brings recommendations and admin notes together for websites, services and DNS records.
 
 ## Optional add-ons
 

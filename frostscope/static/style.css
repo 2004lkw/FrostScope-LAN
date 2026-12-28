@@ -594,3 +594,48 @@ dialog:has(#largePicture){width:min(96vw,1240px)}
   .networkActions button{padding:8px}
   .networkFocus #page{padding-inline:10px}
 }
+
+/* Tri-Action */
+.noteButton.saved,.noteButton.saved:hover{color:var(--mint)}
+.tablebox tr.triSelected td{background:#163654}
+.noteButton.saved svg{fill:#20615c}
+.siteNote,.triFooter{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.siteNote .section{margin:0}
+.siteNote p,.triCard p,.triAdvice p{white-space:pre-wrap;overflow-wrap:anywhere;color:#c6daee}
+.triTabs{display:flex;flex-wrap:wrap}
+.triCards{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr))}
+.triCards>.triCard{display:flex;flex-direction:column;gap:12px;margin:0;padding:20px}
+.triCard h2{overflow-wrap:anywhere;margin:0;display:block}
+.triCard p{margin:0}
+.triCard .triDate{margin-left:auto}
+.triTarget{overflow-wrap:anywhere;text-align:left;min-width:0}
+.triTarget .mono{white-space:normal;overflow-wrap:anywhere;font-size:13px}
+.triTarget small{margin-bottom:2px}
+.triNext{padding:10px 14px;background:#0b1929;border-left:2px solid #42698c;border-radius:0 8px 8px 0}
+.triNext b{color:var(--ice);font-size:12px}
+.triNext p{font-size:13px;margin:2px 0}
+.triRef{align-self:start}
+.triFooter{gap:8px}
+.triCard .triFooter{margin-top:auto}
+.triFooter>a,.triFooter>.danger{margin-right:auto;font-size:13px}
+.triCard .triFooter button{padding:7px 9px}
+.triIssue{background:#422436;color:#ffacb4}
+.triImprovement{background:#3e3324;color:#ffcf8e}
+.triInfo{background:#193a55;color:var(--ice)}
+.triAdvice{margin-top:14px}
+#triEdit summary,.triAdvice summary{cursor:pointer;color:var(--ice)}
+#triEdit .pair{margin-top:10px}
+#triEdit .pair label{margin-bottom:0}
+#triEdit .danger{margin-left:auto;margin-right:0}
+#triPicker{margin-top:14px;max-height:55vh;overflow:auto}
+#triPicker button{width:100%;justify-content:space-between;white-space:normal;margin-bottom:6px}
+#triRows>button{margin-top:16px}
+@media(max-width:665px){
+  .triTabs button{padding:6px 8px;font-size:12px}
+  .triCard .triDate{margin-left:0}
+  .triCards>.triCard{padding:16px}
+  .triFooter>a{width:100%}
+  #triFilters{flex-wrap:wrap}
+  #triFilters .search{flex-basis:100%}
+  #triFilters select{flex:1}
+}

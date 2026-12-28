@@ -18,19 +18,26 @@ def present_devices(devices):
         device["name"] = unifi.display_name(device)
 
 
-def inventory_rows(db, cfg, cached):
+def imported(db):
+    inventory = scope.Inventory(settings(db))
+    return {
+        ip: label for ip, label in db.execute("SELECT ip,label FROM imported_devices") if ip in inventory
+    }
+
+
+def inventory_rows(db, cfg, cached, listed):
     """Only materialize known records outside active scope, even for very large prefixes."""
     inventory = scope.Inventory(cfg)
     labels = dict(db.execute("SELECT ip,label FROM host_labels"))
     pinned = {r[0] for r in db.execute("SELECT ip FROM host_favorites")}
     history = {r["ip"]: r for r in db.execute("SELECT * FROM host_seen")}
-    known = labels.keys() | cached.keys() | history.keys() | pinned
+    known = labels.keys() | cached.keys() | history.keys() | pinned | listed.keys()
     if cfg["unifi"]:
         known.update(
             r[0] for r in db.execute("SELECT ip FROM unifi_clients UNION SELECT ip FROM unifi_dns")
         )
     for ip in known - inventory.targets:
-        if ip not in inventory:
+        if ip not in listed and ip not in inventory:
             continue
         host = dict(
             ip=ip,
@@ -54,14 +61,21 @@ def inventory_rows(db, cfg, cached):
 
 
 def visible(h):
-    return not h.get("inventory_only") or any(
-        h.get(k) for k in ("device_name", "pinned", "last_seen", "dns_aliases", "unifi")
+    return (
+        not h.get("inventory_only")
+        or "imported_name" in h
+        or any(h.get(k) for k in ("device_name", "pinned", "last_seen", "dns_aliases", "unifi"))
     )
 
 
-def current(db, plugin, *, for_snapshot=False):
+def current(db, plugin, *, for_snapshot=False, include_imports=True):
     cfg = settings(db)
     hosts = reachability.network(db)
+    listed = (
+        imported(db)
+        if include_imports and db.execute("SELECT 1 FROM imported_devices LIMIT 1").fetchone()
+        else {}
+    )
     cached = {}
     if plugin and cfg["pihole"]:
         try:
@@ -70,9 +84,11 @@ def current(db, plugin, *, for_snapshot=False):
         except (ValueError, OSError):
             cached = {}
     if cfg["map_networks"]:
-        hosts.extend(inventory_rows(db, cfg, cached))
+        hosts.extend(inventory_rows(db, cfg, cached, listed))
         hosts.sort(key=lambda h: IPv4Address(h["ip"]))
     for h in hosts:
+        if h["ip"] in listed:
+            h["imported_name"] = listed[h["ip"]]
         if not h["excluded"] and h["ip"] in cached:
             h["dns_aliases"] = cached[h["ip"]]
     if cfg["unifi"]:

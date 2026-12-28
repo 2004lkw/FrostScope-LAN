@@ -36,7 +36,7 @@ To restore a database, stop FrostScope and preserve the current volume. Copy the
 
 Back up the database first and wait for active operations to finish. Under **Settings → Data**, select **Clear inventory and history** and enter `CLEAR`.
 
-This permanently removes websites, custom names, notes, favorites, previews, snapshots, service and ping results, scan runs, scanner logs and activity. It keeps settings, exclusions, application logs, dashboard sign-in and saved DNS backups. Interval schedules wait a full interval. Calendar schedules keep their dates.
+This permanently removes websites, imported device lists, custom names, Tri-Action notes and reviews, favorites, previews, snapshots, service and ping results, scan runs, scanner logs and activity. It keeps settings, exclusions, application logs, dashboard sign-in and saved DNS backups. Interval schedules wait a full interval. Calendar schedules keep their dates.
 
 For an administrator reset on redeployment, `FROSTSCOPE_CLEAR_INVENTORY_ONCE` accepts `CLEAR-` followed by a unique 32-character lowercase hexadecimal ID. This clears inventory at startup. A marker prevents the same ID from clearing the same database twice. Remove the variable after use and before restoring an earlier backup.
 

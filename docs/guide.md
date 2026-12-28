@@ -51,11 +51,19 @@ On tablets, device details wrap into labeled rows. With UniFi Insights enabled, 
 
 A /16 opens as 256 blocks. Select a block to see individual addresses, then choose **Full network** to view or export those records. Select an empty address in a live inventory network to name or favorite it. Dashed squares have no record. Only consecutive addresses with confirmed negative results count toward the longest gap.
 
+Save nested networks separately to select them from the subnet menu. **All networks** counts each address once. The active scope keeps its separate 4,096-address limit.
+
 Toggle **Web**, **Services**, **Ping** and **DNS** to compare results. Split colors mark multiple response types within a block or address. A violet outline indicates a DNS name. New snapshots remember the boundaries in effect when saved.
 
 Reverse lookups have a five-second budget per scan. Deferred addresses get priority later. For separate DNS servers on different subnets, configure the resolver to route the reverse zones. Names appear separately from custom labels and never count as a response.
 
 [Pi-hole Sync](pi-hole-sync.md) can supply saved names and aliases. [UniFi Insights](unifi-insights.md) adds client details, MAC addresses and Wi-Fi readings. Both integrations are optional.
+
+### Import a device list
+
+Save your network boundaries first. Go to **Settings → Data → Import CSV → Device inventory** and select a UTF-8 CSV with an **IP address** column and an optional **Device name** column. Each file can contain up to 65,536 rows within 5 MB. Excluded or out-of-scope rows stop the whole import.
+
+Imported names appear alongside custom names. Importing again fills missing names and preserves existing ones. Imported records never trigger checks or count as replies. **Remove imported list** clears only that list. Saved history keeps its original view.
 
 ### Favorites
 
@@ -66,6 +74,16 @@ Star a website or device to pin it to **Home**. Device stars follow the IP, so c
 In either network view, choose **30-day history**, select a date and pick a completed scan. Switch views or export the snapshot, then choose **Back to live**. Targeted and service checks leave unrelated addresses at their last known state.
 
 Completed scans from v0.5.0 onward produce compressed snapshots. They expire after 30 days and omit credentials, notes and previews. Site history and DNS backups have separate retention rules. More frequent scans use more disk space.
+
+## Tri-Action
+
+Open **Tri-Action** in the sidebar to search **Tips**, **Admin notes** and **Reviewed**. Filter by category or type of record.
+
+- **Tips** use saved responses, prior service availability and comparisons from enabled Pi-hole Sync servers. Each tip shows the observation and suggested next steps. **Mark reviewed** moves it out of the active list. Reopen it from **Reviewed** while the condition persists.
+- **Add note** lets you select a record or open the note icon beside it. Choose **Info**, **Issue** or **Improvement**, set a priority, and optionally add next steps and a reference link. A green note icon indicates a saved note.
+- A website note follows its exact endpoint and destination. A service matches on IP, service, transport and port. A DNS entry matches on name, type and value. A changed destination keeps the old note under **Previous record**. Disabling an integration hides its notes until enabled again.
+
+Notes are visible to anyone signed in to this dashboard. They stay in the local database and its backups. Website reports include note text only when you select **Notes**. Tri-Action never contacts an agent or applies changes to devices or DNS.
 
 ## Services
 

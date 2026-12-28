@@ -36,6 +36,45 @@ class MapTests(unittest.TestCase):
     def network(self):
         return {x["ip"]: x for x in self.client.get("/api/network").json}
 
+    def test_inventory_import_is_atomic_and_separate_from_labels_and_checks(self):
+        self.post("settings", map_networks="172.20.0.0/16")
+        path = "/api/network/imports"
+
+        def upload(lines):
+            csv = io.BytesIO(("IP address,Device name\n" + lines).encode())
+            return self.client.post(path, data={"csv": (csv, "list.csv")})
+
+        ip = "172.20.255.255"
+        self.post("network/name", ip=ip, label="Library")
+        for invalid in (
+            "bad,Invalid",
+            "172.21.1.5,Outside",
+            "192.168.50.253,Excluded",
+            ip + ",Conflict",
+        ):
+            self.assertEqual(upload(ip + ",Books\n" + invalid).status_code, 400)
+            self.assertEqual(self.client.get(path).json, {})
+        self.assertEqual(upload(ip + ",Books\n172.20.0.0,\n192.168.51.2,Desk").json["count"], 3)
+        self.assertEqual(upload(ip + ",Different").json["count"], 0)
+        records = self.network()
+        self.assertEqual(records[ip]["imported_name"], "Books")
+        self.assertEqual(records[ip]["device_name"], "Library")
+        self.assertEqual(records[ip]["status"], "Unknown")
+        self.assertEqual(records["192.168.51.2"]["imported_name"], "Desk")
+        self.assertNotIn("172.20.0.0", str(self.client.get("/api/network?compact=1").json))
+        with self.store.open(True) as db:
+            self.assertNotIn(ip, services.devices(db, store.settings(db)))
+            db.execute("INSERT INTO runs(id,mode) VALUES(1,'full')")
+            network_history.capture(db, None, 1)
+        self.assertEqual(self.client.post(path, json={}).status_code, 400)
+        self.post("network/imports", confirmation="REMOVE LIST")
+        self.assertEqual(self.network()[ip]["device_name"], "Library")
+        self.assertNotIn("172.20.0.0", self.network())
+        self.assertIn(b"Books", self.client.get("/api/network/history/1").data)
+        upload(ip + ",Books")
+        self.post("inventory/reset", confirmation="CLEAR")
+        self.assertEqual(self.client.get(path).json, {})
+
     def test_large_inventory_is_sparse_and_independent_of_active_checks(self):
         self.assertEqual(len(scope.ips("172.16.0.0/20")), 4096)
         with self.assertRaisesRegex(ValueError, "4,096"):
@@ -43,7 +82,7 @@ class MapTests(unittest.TestCase):
         before = self.client.get("/api/state").json
         self.post("settings", map_networks="172.16.91.7/16,172.16.0.0/24, 192.168.50.0/23")
         state = self.client.get("/api/state").json
-        self.assertEqual(state["boundaries"], ["172.16.0.0/16", "192.168.50.0/23"])
+        self.assertEqual(state["boundaries"], ["172.16.0.0/16", "172.16.0.0/24", "192.168.50.0/23"])
         self.assertEqual(state["addresses"], before["addresses"])
         self.assertEqual(state["settings"]["ranges"], before["settings"]["ranges"])
         self.assertEqual(len(self.network()), before["addresses"])

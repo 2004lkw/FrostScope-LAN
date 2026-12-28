@@ -2,14 +2,19 @@
 
 let snapshot=null, historyPage=[], historyBefore=[], historyDate="", networkNets=[];
 let deviceFilter={subnet:"all",status:"known",term:"",limit:100};
+let importedList=null;
 
 const privacyKey=()=>[db.settings.pihole,db.settings.reverse_dns,db.settings.unifi].join();
 const pingOn=()=>snapshot?snapshot.ping:db.settings.ping;
 const servicesOn=()=>snapshot?snapshot.services:db.settings.services;
 const reverseLabel=h=>h.hostname?`<small class="dnsName" title="Last resolved ${esc(date(h.named_at))}">${esc(h.hostname)}${h.name_state==="resolved"?"":" · cached"}</small>`:"";
-const siteAt=w=>snapshot?w:find(w.id);
+const siteAt=w=>{
+  if(snapshot)return w;
+  const item=find(w.id);
+  return !w.triKey||item?.triKey===w.triKey?item:null;
+};
 const webAt=(s,text)=>snapshot?`<a class="external" href="${esc(s.landing||s.url)}" target="_blank" rel="noopener noreferrer">${esc(text)}${icon("open",14)}</a>`:endpoint(s,text);
-const knownHost=h=>h.device_name || h.unifi || isPinned(h.ip) || h.status==="Responding" || h.last_seen || h.hostname || h.dns_aliases?.length || h.labels?.length;
+const knownHost=h=>h.device_name || h.imported_name!==undefined || h.unifi || isPinned(h.ip) || h.status==="Responding" || h.last_seen || h.hostname || h.dns_aliases?.length || h.labels?.length;
 const hasDns=h=>!!(h.hostname || h.dns_aliases?.length || h.unifi?.dns.length);
 const dnsOnly=h=>h.status!=="Responding" && hasDns(h);
 const runPings=r=>!r.pings?"—":r.pings===r.ping_errors?"Unavailable":
@@ -24,9 +29,35 @@ function pingWarning(selected){
   return `<p class="networkAlert">Ping was unavailable for ${num(failed)} ${failed===1?"address":"addresses"} at last check.${snapshot?"":" The ICMP socket is available now."}</p>`;
 }
 
+// A reference list can contain tens of thousands of rows. Cache the static
+// entries separately from results that change on each poll during a scan.
+async function liveHosts(){
+  if(!db.importedDevices){importedList=null;return api("network")}
+  const cfg=db.settings;
+  const revision=JSON.stringify([db.nameRevision,cfg.ranges,cfg.map_networks,cfg.exclude]);
+  if(importedList?.revision!==revision){
+    const names=await api("network/imports");
+    if(!db)return [];
+    const rows=Object.entries(names).map(([ip,imported_name])=>({
+      ip,imported_name,inventory_only:true,status:"Unknown",ping:"untested",web:[],services:[],order:sortIp(ip)
+    })).sort((a,b)=>a.order-b.order);
+    importedList={revision,rows};
+  }
+  const stable=importedList.rows;
+  const active=await api("network?compact=1");
+  const items=[];
+  let i=0;
+  for(const h of active){
+    const n=sortIp(h.ip);
+    while(i<stable.length&&stable[i].order<n)items.push(stable[i++]);
+    if(stable[i]?.ip===h.ip)h.imported_name=stable[i++].imported_name;
+    items.push(h);
+  }
+  return items.concat(stable.slice(i));
+}
 async function loadNetwork(){
   const current=snapshot;
-  const items=current?current.hosts:await api("network");
+  const items=current?current.hosts:await liveHosts();
   if(!db||snapshot!==current)return;
   hosts=new Map(items.map(h=>[h.ip,h]));
   networkNets=networkGroups(items,current?current.boundaries:db.boundaries);
@@ -90,6 +121,9 @@ function nameControl(kind,id,value="",address=id){
     data-kind="${kind}" data-id="${esc(id)}" data-value="${esc(value)}" title="${title}" aria-label="${title}">
     ${icon(value?"pencil":"plus",14)}<span>${esc(value||"Add name")}</span></button>`;
 }
+function importLabel(h){
+  return h.imported_name?`<small title="Imported name">${esc(h.imported_name)} · imported</small>`:"";
+}
 function deviceName(h){
   return snapshot?(h.device_name?`<b class="named">${esc(h.device_name)}</b>`:""):
     nameControl("device",h.ip,h.device_name);
@@ -137,7 +171,7 @@ async function saveName(form,label){
 }
 function deviceCard(ip){
   const h=hosts.get(ip);
-  const title=h?.device_name||h?.labels?.[0]||h?.hostname||h?.dns_aliases?.[0]||h?.unifi?.dns[0]?.name||h?.unifi?.devices[0]?.name||ip;
+  const title=h?.device_name||h?.imported_name||h?.labels?.[0]||h?.hostname||h?.dns_aliases?.[0]||h?.unifi?.dns[0]?.name||h?.unifi?.devices[0]?.name||ip;
   return `<article class="card" data-anchor="device-${ip}"><div class="section">
     <div class="crop">${h?btn("network-host",title,null,"quiet ipLink",ip):esc(ip)}
     <small>${title===ip?"":ip+" · "}${esc(h?.status||"Outside scope")}</small></div>
@@ -182,7 +216,7 @@ function filteredDevices(){
     historical:h=>h.last_seen && h.status!=="Responding",silent:h=>h.status==="No response",
     unknown:h=>h.status==="Unknown",excluded:h=>h.excluded,all:()=>true};
   return selectedDevices().filter(test[status]).filter(h=>!term || [
-    h.ip,h.device_name,h.hostname,insightText(h),...(h.labels||[]),...(h.categories||[]),...(h.dns_aliases||[]),
+    h.ip,h.device_name,h.imported_name,h.hostname,insightText(h),...(h.labels||[]),...(h.categories||[]),...(h.dns_aliases||[]),
     ...h.web.flatMap(w=>[w.port,siteAt(w)?.title]),...h.services.flatMap(s=>[s.port,s.name])
   ].join(" ").toLowerCase().includes(term.toLowerCase().trim()));
 }
@@ -203,13 +237,13 @@ function deviceRows(){
         const labels=(h.labels||[]).filter(label=>label!==h.device_name);
         return addressRows(h,[
           `<div class="row deviceIp">${deviceStar(h.ip)}${btn("network-host",h.ip,null,"mono quiet ipLink",h.ip)}</div>`,
-          `${deviceName(h)||(labels.length?"":"—")}${labels.length?`<small title="Website names">${esc(labels.join(" · "))}</small>`:""}<small>${esc(h.categories?.join(" · "))}</small>`,
+          `${deviceName(h)||(labels.length||h.imported_name?"":"—")}${importLabel(h)}${labels.length?`<small title="Website names">${esc(labels.join(" · "))}</small>`:""}<small>${esc(h.categories?.join(" · "))}</small>`,
           `${reverseLabel(h)}${local.length?`<small title="Saved Pi-hole records">${esc(local.join(" · "))}</small>`:""}${unifiNames(h)}${!hasDns(h)?"—":""}`
         ],[
           `<span class="pill ${h.status==="Responding"?"online":""}"><i></i>${esc(h.status)}</span>`,
           esc(pingLabel(h)),
-          `<div class="deviceSites">${web.map(s=>webAt(s,String(s.port))).join(" ")||"—"}</div>`,
-          ...(servicesOn()?[h.services.map(s=>`<small>${esc(s.name)} · ${s.port}</small>`).join("")||"—"]:[]),
+          `<div class="deviceSites">${web.map(s=>webAt(s,String(s.port))+(!snapshot&&s.hasNote?noteButton(s):"")).join(" ")||"—"}</div>`,
+          ...(servicesOn()?[h.services.map(s=>`<small>${esc(s.name)} · ${s.port}${!snapshot&&s.hasNote?noteButton(s):""}</small>`).join("")||"—"]:[]),
           `<span title="${esc(date(h.last_seen))}">${snapshot?esc(date(h.last_seen)):esc(age(h.last_seen))}</span>`
         ],fields);
       }).join("")}</table></div>

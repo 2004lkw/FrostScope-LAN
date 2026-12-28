@@ -1,0 +1,343 @@
+"""Tri-Action. Local observations, review decisions and one private note per exact record."""
+
+import hashlib
+import json
+import secrets
+from urllib.parse import urlsplit
+
+from . import catalog, services, store
+
+CATEGORIES = ("Issue", "Improvement", "Info")
+PRIORITIES = ("High", "Medium", "Low")
+
+
+def digest(parts):
+    return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
+
+
+def key(source, row):
+    if source == "web":
+        identity = [row[k] for k in ("id", "ip", "port", "url", "landing")]
+    elif source == "service":
+        identity = [row["ip"], row["kind"], row["port"], catalog.transport(row["kind"])]
+    else:
+        identity = [row["name"], row["kind"], row["value"]]
+    return source + "-" + digest(identity)
+
+
+def subject(source, row):
+    if source == "web":
+        return row["url"] + (" → " + row["landing"] if row["landing"] else "")
+    if source == "service":
+        return (
+            f"{catalog.label(row['kind'])} · {row['ip']}:{row['port']}/{catalog.transport(row['kind'])}"
+        )
+    return f"{row['name']} · {row['kind']} · {row['value']}"
+
+
+def annotate(db, source, items):
+    """Link a row to its exact target. Never send note bodies with badges."""
+    saved = {r[0] for r in db.execute("SELECT target FROM tri_notes WHERE source=?", (source,))}
+    for row in items:
+        row["triKey"] = key(source, row)
+        row["hasNote"] = row["triKey"] in saved or bool(row.get("notes"))
+
+
+def finding(category, priority, title, evidence, steps, fact=None):
+    return dict(
+        category=category,
+        priority=priority,
+        title=title,
+        evidence=evidence,
+        steps=steps,
+        token=digest([title, fact if fact is not None else evidence]),
+    )
+
+
+def website_tip(row):
+    if row["excluded"] or not row["monitored"] or row["state"] == "historical":
+        return
+    if row["state"] == "offline":
+        return finding(
+            "Issue",
+            "Medium",
+            "Website offline",
+            f"{row['misses']} consecutive checks missed this website.",
+            "Check the maintenance schedule and the service status on the host. "
+            "Confirm that the next scheduled check succeeds.",
+            row["last"],
+        )
+    if row["state"] != "online":
+        return
+    code = row["landing_code"] if row["landing"] else row["code"]
+    if code and 500 <= code < 600:
+        return finding(
+            "Issue",
+            "High",
+            f"Website returned HTTP {code}",
+            "The last website response reported a server error.",
+            "Review the application and proxy logs at the time of the last check. "
+            "Check the upstream service and confirm the next response.",
+        )
+    if not row["landing"] and code in (301, 302, 303, 307, 308):
+        return finding(
+            "Improvement",
+            "Medium",
+            "Unverified redirect",
+            f"HTTP {code} redirected the request. No destination was verified.",
+            "Open the website details and compare the expected destination with the original URL. "
+            "Check the configured hostname and redirect rules.",
+        )
+    if row["favorite"] and not row["label"]:
+        return finding(
+            "Improvement",
+            "Low",
+            "Name this favorite",
+            "This favorite still uses its detected website title.",
+            "Add a custom name in Websites so it stays recognizable when its title changes.",
+        )
+    if code in (401, 403):
+        return finding(
+            "Info",
+            "Low",
+            "Website restricted access",
+            f"The website replied with HTTP {code}. It counts as online.",
+            "Confirm this access policy is intentional. A protected sign-in page can be healthy.",
+        )
+
+
+def service_tip(row):
+    if row["monitored"] and not row["excluded"] and row["state"] == "closed" and row["last"]:
+        return finding(
+            "Issue",
+            "Medium",
+            "Previously open port is closed",
+            "The most recent check reported this TCP port closed after a previous response.",
+            "Check for planned downtime or a port change. Review the service status on the host "
+            "and confirm the expected port with its owner.",
+            row["last"],
+        )
+
+
+def dns_tip(row, online):
+    # Saved data from unreachable servers must never be evidence of a missing value.
+    present = set(row["slots"]) & online.keys()
+    if not present or row["held"]:
+        return
+    other = [c for c in row["clashes"] if online.keys().intersection(c["slots"])]
+    if other:
+        return finding(
+            "Info",
+            "Medium",
+            "Multiple DNS values",
+            "The latest comparison includes other values for this name.",
+            "Compare the values in Pi-hole Sync. Multiple addresses can be intentional. "
+            "Confirm the intended records with the owner before making changes.",
+            sorted((c["kind"], c["value"]) for c in other),
+        )
+    missing = sorted(online.keys() - present)
+    if missing and row["status"] == "Missing":
+        return finding(
+            "Issue",
+            "Medium",
+            "Missing DNS entry",
+            "Absent in the last successful comparison on "
+            + ", ".join(online[s]["node"] for s in missing)
+            + ".",
+            "Confirm this record should be shared. In Pi-hole Sync, fetch a fresh comparison "
+            "and review each proposed change before committing.",
+            sorted(online[s]["address"] for s in missing),
+        )
+
+
+def note_data(data):
+    def field(name, limit):
+        value = data.get(name, "")
+        if not isinstance(value, str) or len(value) > limit or "\x00" in value:
+            raise ValueError(f"Use up to {limit} characters for {name}.")
+        return value.strip()
+
+    category, priority = data.get("category"), data.get("priority")
+    if category not in CATEGORIES or priority not in PRIORITIES:
+        raise ValueError("Choose a category and priority.")
+    title, content = field("title", 120), field("content", 1000)
+    if not content:
+        raise ValueError("Enter an admin note.")
+    steps, link = field("steps", 1500), field("link", 1024)
+    if link:
+        url = urlsplit(link)
+        if (
+            url.scheme not in ("https", "http")
+            or not url.hostname
+            or url.username is not None
+            or "\\" in link
+            or url.port == 0
+            or any(c.isspace() or not c.isprintable() for c in link)
+        ):
+            raise ValueError("Use a full HTTP or HTTPS reference link without credentials.")
+    return dict(
+        category=category, priority=priority, title=title, content=content, steps=steps, link=link
+    )
+
+
+def legacy(text):
+    return dict(
+        category="Info",
+        priority="Low",
+        title="",
+        content=text,
+        steps="",
+        link="",
+        updated=None,
+        revision=digest([text]),
+    )
+
+
+def write_note(db, target, source, label, data):
+    if data:
+        db.execute(
+            """INSERT OR REPLACE INTO tri_notes(target,source,subject,data,revision,updated)
+               VALUES (?,?,?,?,?,?)""",
+            (target, source, label, json.dumps(data), secrets.token_hex(16), store.now()),
+        )
+    else:
+        db.execute("DELETE FROM tri_notes WHERE target=?", (target,))
+    store.put(db, "tri_revision", store.get(db, "tri_revision", 0) + 1)
+
+
+def website_change(db, old, hit, state):
+    """Release old reviews on recovery. Only restore notes from the exact destination."""
+    moved = old["url"] != hit["url"] or old["landing"] != hit.get("landing", "")
+    if (old["code"], old["landing_code"], old["state"]) != (hit["code"], hit.get("landing_code"), state):
+        db.execute("DELETE FROM tri_reviews WHERE target=?", (key("web", old),))
+    if not moved:
+        return
+    previous = key("web", old)
+    if old["notes"] and not db.execute("SELECT 1 FROM tri_notes WHERE target=?", (previous,)).fetchone():
+        write_note(db, previous, "web", subject("web", old), legacy(old["notes"]))
+    target = key("web", dict(old, url=hit["url"], landing=hit.get("landing", "")))
+    row = db.execute("SELECT data FROM tri_notes WHERE target=?", (target,)).fetchone()
+    db.execute(
+        "UPDATE sites SET notes=? WHERE id=?", (json.loads(row[0])["content"] if row else "", old["id"])
+    )
+
+
+def read_note(record):
+    return dict(json.loads(record["data"]), revision=record["revision"], updated=record["updated"])
+
+
+def sources(db, cfg, plugin, selected):
+    if selected in ("", "web"):
+        for site in store.directory(db):
+            yield "web", site, website_tip(site)
+    if selected in ("", "service") and cfg["services"]:
+        for service in services.results(db)["items"]:
+            yield "service", service, service_tip(service)
+    if selected in ("", "dns") and cfg["pihole"]:
+        view = plugin.view(db)
+        online = {n["slot"]: n for n in view["nodes"] if n["online"]}
+        for row in view["records"]:
+            yield "dns", row, dns_tip(row, online)
+
+
+def entries(db, plugin, target=""):
+    cfg = store.settings(db)
+    enabled = {"web": True, "service": cfg["services"], "dns": cfg["pihole"]}
+    selected = target.partition("-")[0]
+    if target and not enabled.get(selected):
+        raise ValueError("This type of record is unavailable.")
+    notes = {
+        r["target"]: r
+        for r in db.execute("SELECT * FROM tri_notes")
+        if enabled.get(r["source"]) and (not target or target == r["target"])
+    }
+    reviewed = dict(db.execute("SELECT target,finding FROM tri_reviews"))
+    for source, row, tip in sources(db, cfg, plugin, selected):
+        if not target and not tip and not notes and not row.get("notes"):
+            continue
+        token = key(source, row)
+        if target and target != token:
+            continue
+        record = notes.pop(token, None)
+        note = read_note(record) if record else legacy(row["notes"]) if row.get("notes") else None
+        if not (tip or note or target):
+            continue
+        if tip:
+            tip["reviewed"] = reviewed.get(token) == tip["token"]
+        yield dict(
+            key=token,
+            source=source,
+            subject=subject(source, row),
+            note=note,
+            tip=tip,
+            site=row.get("id") if source == "web" else None,
+            kind=row.get("kind") if source == "service" else None,
+            archived=False,
+            name=row.get("label") or row.get("title") or row.get("hostname") or row.get("name"),
+            checked=row.get("checked") if source != "dns" else None,
+        )
+        if target:
+            return
+    for token, row in notes.items():
+        yield dict(
+            key=token,
+            source=row["source"],
+            subject=row["subject"],
+            note=read_note(row),
+            tip=None,
+            archived=True,
+        )
+
+
+def lookup(db, plugin, target):
+    item = next(entries(db, plugin, target), None)
+    if not item:
+        raise ValueError("This record has changed. Reopen it from the current inventory.")
+    return item
+
+
+def choices(db, plugin):
+    """The note picker only needs current record labels and opaque references."""
+    return [
+        dict(
+            key=key(source, row),
+            source=source,
+            subject=subject(source, row),
+            name=row.get("label") or row.get("title") or row.get("hostname") or "",
+        )
+        for source, row, _ in sources(db, store.settings(db), plugin, "")
+    ]
+
+
+def update(db, plugin, target, data):
+    item = lookup(db, plugin, target)
+    action = data.get("action")
+    if action == "review":
+        tip = item["tip"]
+        if (
+            not tip
+            or tip["token"] != data.get("token")
+            or type(data.get("reviewed")) is not bool
+            or data["reviewed"] == tip["reviewed"]
+        ):
+            raise ValueError("This recommendation has changed. Refresh Tri-Action.")
+        if data["reviewed"]:
+            db.execute(
+                "INSERT OR REPLACE INTO tri_reviews VALUES (?,?,?)", (target, tip["token"], store.now())
+            )
+        else:
+            db.execute("DELETE FROM tri_reviews WHERE target=?", (target,))
+        store.put(db, "tri_revision", store.get(db, "tri_revision", 0) + 1)
+        return
+    if action not in ("save", "delete") or (action == "delete" and not item["note"]):
+        raise ValueError("Choose a note to save or delete.")
+    if item["archived"] and action == "save":
+        raise ValueError("The original record is no longer current. Its note is archived.")
+    if data.get("revision") != (item["note"] or {}).get("revision", ""):
+        raise ValueError("Someone changed this note. Reopen it before saving.")
+    note = note_data(data) if action == "save" else None
+    write_note(db, target, item["source"], item["subject"], note)
+    if item.get("site"):
+        db.execute(
+            "UPDATE sites SET notes=? WHERE id=?", (note["content"] if note else "", item["site"])
+        )

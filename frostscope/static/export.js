@@ -50,7 +50,7 @@ async function reportOptions() {
   }
   $("#reportRows").innerHTML = choice;
   $("#reportColumns").innerHTML = db.exportFields[report].map(c=>
-    `<label><input name="column" type="checkbox" value="${esc(c)}" checked>${esc(c === "Label"?"Custom name (Label)":c)}</label>`
+    `<label><input name="column" type="checkbox" value="${esc(c)}" ${c==="Notes"?"":"checked"}>${esc(c === "Label"?"Custom name (Label)":c)}</label>`
   ).join("");
   updateColumnCount();
 }

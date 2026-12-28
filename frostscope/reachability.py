@@ -115,7 +115,13 @@ def network(db):
             ip, kind, port = s["ip"], s["kind"], s["port"]
             if (ip, kind, port) in active:
                 hosts[ip]["services"].append(
-                    dict(name=catalog.label(kind), port=port, transport=catalog.transport(kind))
+                    dict(
+                        ip=ip,
+                        kind=kind,
+                        name=catalog.label(kind),
+                        port=port,
+                        transport=catalog.transport(kind),
+                    )
                 )
     if cfg["ping"]:
         for s in db.execute("SELECT * FROM pings"):

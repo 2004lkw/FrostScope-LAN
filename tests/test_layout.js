@@ -27,7 +27,7 @@ function dashboard(storage = new Map(), compact = false) {
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
     fetch:()=>new Promise(()=>{}), setInterval(f){app.tick=f;}
   });
-  for (const file of ["network.js","devices.js","app.js"]) {
+  for (const file of ["network.js","devices.js","tri-action.js","app.js"]) {
     vm.runInContext(readFileSync("frostscope/static/"+file,"utf8"), app, {filename:file});
   }
   app.updateSidebarLayout();
@@ -345,6 +345,54 @@ test("all IPv4 prefix lengths fit in 256 squares, including tiny and nested netw
   const rows=[{ip:"192.0.2.7"},{ip:"192.0.2.128"},{ip:"192.0.3.1"}];
   assert.equal(app.networkGroups(rows,["192.0.2.128/25"]).join(),"192.0.2.0/25,192.0.2.128/25,192.0.3");
   assert.equal(app.networkGroups(rows,["192.0.2.0/23"]).join(),"192.0.2.0/23");
+  vm.runInContext('networkNets=["192.0.2.0/23","192.0.2.128/25"]',app);
+  assert.equal(app.mapPages().join(),"192.0.2.0/23");
+  assert.match(app.subnetOptions("all"),/192.0.2.128\/25/);
+  assert.equal(app.subnetPath("192.0.2.128/25").join(),"192.0.2.0/23,192.0.2.0/24");
+  assert.equal(app.subnetPath("192.0.2.254/31").join(),"192.0.2.128/25");
+});
+
+test("a large imported list is cached while current results keep their status and labels",async()=>{
+  const {app}=dashboard();
+  let requests=0;
+  app.api=async path=>{
+    if(path==="network/imports"){
+      requests++;
+      return {"192.0.2.253":"Lab","192.0.2.1":"Router","192.0.2.12":"Desk"};
+    }
+    assert.equal(path,"network?compact=1");
+    return [{ip:"192.0.2.12",device_name:"Library",status:"Responding",web:[],services:[],ping:"reply"}];
+  };
+  vm.runInContext('db={importedDevices:3,nameRevision:1,settings:{map_networks:"192.0.2.0/24"}}',app);
+  const rows=await app.liveHosts();
+  assert.equal(rows.map(h=>h.ip).join(),"192.0.2.1,192.0.2.12,192.0.2.253");
+  assert.equal(rows[0].status,"Unknown");
+  assert.equal(rows[1].status,"Responding");
+  assert.equal(rows[1].device_name,"Library");
+  assert.equal(rows[1].imported_name,"Desk");
+  await app.liveHosts();
+  assert.equal(requests,1);
+  vm.runInContext("db.nameRevision++",app);
+  await app.liveHosts();
+  assert.equal(requests,2);
+});
+
+test("Tri-Action renders plain text and keeps reviewed tips separate from private notes",()=>{
+  const {app}=dashboard();
+  const note={category:"Issue",priority:"High",content:"<img onerror=alert(1)>",title:"Monitor",steps:"A & B",link:"https://example.org"};
+  const tip={category:"Info",priority:"Low",title:"Review",evidence:"A saved result",reviewed:true};
+  const row={key:"web-123",source:"web",subject:"https://example.org/",site:1,note,tip};
+  assert.equal(app.triMatches([row],{tab:"tips",term:""}).length,0);
+  assert.equal(app.triMatches([row],{tab:"reviewed",term:"saved"}).length,1);
+  assert.equal(app.triMatches([row],{tab:"notes",term:"MONITOR",category:"Issue"}).length,1);
+  assert.equal(app.triMatches([row],{tab:"notes",term:"",source:"dns"}).length,0);
+  const html=app.triCard(row,"notes");
+  assert.doesNotMatch(html,/<img|Agent Actions/);
+  assert.match(html,/&lt;img/);
+  assert.match(html,/target="_blank" rel="noopener noreferrer"/);
+  assert.doesNotMatch(app.triCard(row,"reviewed"),/onerror/);
+  assert.match(app.triCard({...row,archived:true,site:null},"notes"),/Previous record/);
+  assert.match(app.triEditor(row),/name="content"/);
 });
 
 test("one update action for FrostScope with warnings only for actual runtime problems",()=>{

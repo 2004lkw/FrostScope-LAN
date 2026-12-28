@@ -9,7 +9,7 @@ from ipaddress import IPv4Address, IPv4Network
 
 from flask import Response
 
-from .scope import ips, weburl
+from .scope import Inventory, ips, weburl
 from .store import event, now, record, settings
 
 
@@ -155,6 +155,7 @@ REPORT_FIELDS = {
         "Snapshot scan",
         "Snapshot UTC",
         "Device name",
+        "Imported name",
     ],
     "runs": [
         "Scan ID",
@@ -328,6 +329,7 @@ def network_file(hosts, fmt, columns=None, subnet=None, snapshot=None, unifi=Fal
             snapshot["run"] if snapshot else "",
             stamp(snapshot["ts"]) if snapshot else "",
             h.get("device_name", ""),
+            h.get("imported_name", ""),
             *(extra_fields(h) if unifi else []),
         ]
         for h in hosts
@@ -374,6 +376,8 @@ def history_file(db, report, fmt, columns=None):
 
 def table(report, data, fmt, columns=None, links=(), unifi=False):
     fields = report_fields(unifi)[report]
+    if report == "websites" and columns is None:
+        columns = [field for field in fields if field != "Notes"]
     name = "frostscope" if report == "websites" else "frostscope-" + report
     if columns is not None:
         if (
@@ -408,6 +412,45 @@ def table(report, data, fmt, columns=None, links=(), unifi=False):
     doc += "".join("<th>" + escape(v) + "</th>" for v in fields) + "</tr></thead><tbody>"
     doc += "".join("<tr>" + "".join(cell(i, v) for i, v in enumerate(row)) + "</tr>" for row in data)
     return download(name + ".html", doc + "</tbody></table></html>", "text/html")
+
+
+def import_devices(db, data):
+    """Keep reference data out of active jobs, device labels and last-seen results."""
+    reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
+    headers = {col.strip().lower(): col for col in reader.fieldnames or []}
+    address = headers.get("ip address") or headers.get("ip")
+    label = next((headers[k] for k in ("device name", "name", "hostname") if k in headers), None)
+    if not address:
+        raise ValueError("Include an IP address column and, optionally, a Device name column.")
+    inventory = Inventory(settings(db))
+    records = {}
+    for i, row in enumerate(reader, 2):
+        if i > 65537:
+            raise ValueError("Import up to 65,536 rows per file.")
+        raw = (row.get(address) or "").strip()
+        try:
+            ip = str(IPv4Address(raw))
+        except ValueError:
+            raise ValueError(f"Check the IPv4 address on row {i}.") from None
+        if ip not in inventory:
+            raise ValueError(f"Row {i} is excluded or outside your saved networks.")
+        name = (row.get(label) or "").strip() if label else ""
+        if not name and "imported name" in headers:
+            name = (row.get(headers["imported name"]) or "").strip()
+        if len(name) > 90 or not name.isprintable():
+            raise ValueError(f"Use a single line of up to 90 characters for the name on row {i}.")
+        if records.get(ip) and name and records[ip] != name:
+            raise ValueError(f"Conflicting names for the same IP on row {i}.")
+        records[ip] = name or records.get(ip, "")
+    if not records:
+        raise ValueError("This file has no device rows.")
+    initial = db.total_changes
+    db.executemany(
+        """INSERT INTO imported_devices VALUES(?,?) ON CONFLICT(ip) DO UPDATE SET label=excluded.label
+           WHERE imported_devices.label='' AND excluded.label!=''""",
+        records.items(),
+    )
+    return db.total_changes - initial
 
 
 def ingest(db, data):
