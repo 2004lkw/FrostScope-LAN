@@ -173,9 +173,9 @@ function sidebar(){
   if(rail.dataset.layout!==layout){
     const scroll=rail.scrollTop;
     const links=[...(db.settings.homepage?[["home","Home"]]:[]),["devices","Full network"],
-      ["network","Network map"],["tri-action","Tri-Action"],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
+      ["network","Network map"],["tri-action",triLabel],["history","All-time seen"],["activity","Activity"],["runs","Scan history"],["logs","Logs"],
       ["scan","Targeted scan"],...(db.settings.pihole?[["dns","Pi-hole Sync"]]:[]),...(db.settings.unifi?[["unifi","UniFi Insights"]]:[])];
-    const nav=([k,t])=>`<a href="#${k}">${icon(k)}${t}${k==="sites"?'<small id="websiteCount"></small>':""}</a>`;
+    const nav=([k,t])=>`<a href="#${k}">${icon(k)}${esc(t)}${k==="sites"?'<small id="websiteCount"></small>':""}</a>`;
     const item=link=>{
       if(link[0]==="devices")return `${nav(link)}<div class="networkChildren" role="group" aria-label="Full network">
         ${nav(["sites","Websites"])}${db.settings.services?nav(["services","Services"]):""}</div>`;
@@ -312,7 +312,7 @@ function area(k,label,value,lines=3){
 function toggle(k,label,desc){
   return `<label class="toggle"><span>${label}${desc?`<small>${desc}</small>`:""}</span><input type="checkbox" name="${k}" ${db.settings[k]?"checked":""}></label>`;
 }
-const originLabels={"tri-action":"Tri-Action",home:"Home",sites:"Websites",devices:"Full network",network:"Network map",
+const originLabels={"tri-action":triLabel,home:"Home",sites:"Websites",devices:"Full network",network:"Network map",
   history:"All-time seen",activity:"Activity",runs:"Scan history",dns:"Pi-hole Sync",unifi:"UniFi Insights",services:"Services"};
 function siteOrigin(){
   const source=siteReturn?.page;
@@ -323,7 +323,7 @@ function siteOrigin(){
 }
 function detailBack(){
   const source=siteOrigin();
-  return `<a class="back" href="#${source}">${icon("back")} ${originLabels[source]}</a>`;
+  return `<a class="back" href="#${source}">${icon("back")} ${esc(originLabels[source])}</a>`;
 }
 async function details(s){
   if(!s)return detailBack()+empty("Unknown website");

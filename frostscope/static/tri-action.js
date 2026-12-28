@@ -1,5 +1,6 @@
 "use strict";
 
+const triLabel="Tips & Notes";
 const triSources={web:"Website",service:"Service",dns:"Pi-hole DNS"};
 const triCategories=["Issue","Improvement","Info"], triPriorities=["High","Medium","Low"];
 const triTabs={tips:"Tips",notes:"Admin notes",reviewed:"Reviewed"};
@@ -82,10 +83,10 @@ async function triView(){
   if(!Object.hasOwn(sources,ui.source))ui.source="";
   const tabs=Object.entries(triTabs).map(([k,label])=>`<button type="button" data-do="tri-tab"
     data-id="${k}" aria-pressed="${ui.tab===k}">${label} · ${num(items.filter(i=>triApplies(i,k)).length)}</button>`).join("");
-  return heading("Tri-Action","Recommendations from saved results and your admin notes.",
+  return heading(triLabel,"Recommendations from saved results and your admin notes.",
     `<div class="row wrap">${btn("tri-refresh","Refresh","sync","only")}${btn("tri-new","Add note","plus","primary")}</div>`)+
     `<div class="section wrap"><div class="logSources triTabs">${tabs}</div><small id="triCount" aria-live="polite"></small></div>
-    <div class="toolbar" id="triFilters"><div class="search">${icon("search")}<input type="search" aria-label="Search Tri-Action"
+    <div class="toolbar" id="triFilters"><div class="search">${icon("search")}<input type="search" aria-label="Search tips and notes"
       id="triSearch" placeholder="Search names, addresses or notes" value="${esc(ui.term)}"></div>
       ${triSelect("category","Category",triOptions(triCategories),ui.category,"All categories")}
       ${triSelect("source","Record type",sources,ui.source,"All records")}</div>
@@ -147,7 +148,7 @@ async function triAction(op,id){
     const current=page;
     const item=await api("tri-action/"+id);
     if(!db||page!==current)return;
-    if(item.archived)throw new Error("This record has changed. Its previous note is in Tri-Action.");
+    if(item.archived)throw new Error(`This record has changed. Find its previous note in ${triLabel}.`);
     showDialog(item.note?"Edit admin note":"Add admin note",triEditor(item));
     return;
   }

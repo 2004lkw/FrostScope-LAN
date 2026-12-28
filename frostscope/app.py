@@ -462,7 +462,7 @@ def create(directory_path=None, password=None, scheduler=False):
                 if db.execute(
                     "SELECT 1 FROM tri_notes WHERE target=?", (tri_action.key("web", old),)
                 ).fetchone():
-                    raise ValueError("Edit this note in Tri-Action to keep its category and next steps.")
+                    raise ValueError("Edit this note in Tips & Notes to keep its category and next steps.")
                 put(db, "tri_revision", get(db, "tri_revision", 0) + 1)
             for field, limit in (("label", 90), ("category", 40), ("notes", 1000)):
                 if field in data:

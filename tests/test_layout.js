@@ -216,6 +216,7 @@ test("Websites and optional Services appear under Full network with focused list
   vm.runInContext('db={ready:true,settings:{services:true},sites:[],version:"1"};page="sites"',app);
   app.sidebar();
   assert.match(rail.innerHTML,/href="#devices".*networkChildren[^>]*>\s*<a href="#sites".*<a href="#services"/);
+  assert.match(rail.innerHTML,/href="#tri-action".*Tips &amp; Notes<\/a>/);
   assert.doesNotMatch(rail.innerHTML,/Ports on known devices/);
   const sites=app.directoryView(false);
   assert.match(sites,/data-do="export"/);
@@ -375,6 +376,17 @@ test("a large imported list is cached while current results keep their status an
   vm.runInContext("db.nameRevision++",app);
   await app.liveHosts();
   assert.equal(requests,2);
+});
+
+test("Tips & Notes keeps its existing route and uses the same label on return from details",async()=>{
+  const {app}=dashboard();
+  vm.runInContext('db={settings:{}};page="tri-action";siteReturn={page}',app);
+  app.api=async path=>{assert.equal(path,"tri-action");return []};
+  const html=await app.triView();
+  assert.match(html,/<h1>Tips &amp; Notes<\/h1>/);
+  assert.match(html,/aria-label="Search tips and notes"/);
+  assert.match(app.detailBack(),/href="#tri-action".*Tips &amp; Notes<\/a>/);
+  assert.doesNotMatch(html,/Tri-Action/);
 });
 
 test("Tri-Action renders plain text and keeps reviewed tips separate from private notes",()=>{

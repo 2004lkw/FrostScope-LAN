@@ -75,15 +75,17 @@ In either network view, choose **30-day history**, select a date and pick a comp
 
 Completed scans from v0.5.0 onward produce compressed snapshots. They expire after 30 days and omit credentials, notes and previews. Site history and DNS backups have separate retention rules. More frequent scans use more disk space.
 
-## Tri-Action
+<a name="tri-action"></a>
 
-Open **Tri-Action** in the sidebar to search **Tips**, **Admin notes** and **Reviewed**. Filter by category or type of record.
+## Tips & Notes
+
+Open **Tips & Notes** in the sidebar to search **Tips**, **Admin notes** and **Reviewed**. Filter by category or type of record.
 
 - **Tips** use saved responses, prior service availability and comparisons from enabled Pi-hole Sync servers. Each tip shows the observation and suggested next steps. **Mark reviewed** moves it out of the active list. Reopen it from **Reviewed** while the condition persists.
 - **Add note** lets you select a record or open the note icon beside it. Choose **Info**, **Issue** or **Improvement**, set a priority, and optionally add next steps and a reference link. A green note icon indicates a saved note.
 - A website note follows its exact endpoint and destination. A service matches on IP, service, transport and port. A DNS entry matches on name, type and value. A changed destination keeps the old note under **Previous record**. Disabling an integration hides its notes until enabled again.
 
-Notes are visible to anyone signed in to this dashboard. They stay in the local database and its backups. Website reports include note text only when you select **Notes**. Tri-Action never contacts an agent or applies changes to devices or DNS.
+Notes are visible to anyone signed in to this dashboard. They stay in the local database and its backups. Website reports include note text only when you select **Notes**. Reviewing a tip never contacts an agent or applies changes to devices or DNS.
 
 ## Services
 

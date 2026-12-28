@@ -320,7 +320,7 @@ def update(db, plugin, target, data):
             or type(data.get("reviewed")) is not bool
             or data["reviewed"] == tip["reviewed"]
         ):
-            raise ValueError("This recommendation has changed. Refresh Tri-Action.")
+            raise ValueError("This recommendation has changed. Refresh Tips & Notes.")
         if data["reviewed"]:
             db.execute(
                 "INSERT OR REPLACE INTO tri_reviews VALUES (?,?,?)", (target, tip["token"], store.now())
