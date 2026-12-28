@@ -254,13 +254,13 @@ function directoryView(home){
   const favBlock=home?`<section><div class="section"><h2>${icon("star")} Favorites</h2><small>${favs.length?"Drag tiles to reorder":pinned?"":"Star a website or a device in Full network to pin it here"}</small></div>
    ${pinned?`<div class="cards pinnedDevices">${pinned}</div>`:""}
    ${favs.length?`<div class="cards" id="favorites">${favs.map(s=>card(s,true)).join("")}</div>`:""}</section>`:"";
-  const networks=[...new Set(db.sites.map(s=>s.ip.split(".").slice(0,3).join(".")))].sort();
+  const networks=networkGroups(db.sites,db.boundaries);
   if(!networks.includes(net))net="";
   return `${header}${progress}${!db.ready?`<section class="setup"><div><h3>Ready to discover your network?</h3><p>Review your ranges and schedule before starting automatic checks. You can also import a previous report.</p></div>${btn("settings","Review settings","settings","primary")}</section>`:""}
    ${favBlock}<section>${page==="sites"?"":`<div class="section"><h2>${home?"Websites":"Results"} <small id="count"></small></h2>${btn("export","Export","download")}</div>`}
    <div class="toolbar"><div class="search">${icon("search")}<input id="query" value="${esc(query)}" placeholder="Search sites, IPs, ports, tags…" aria-label="Search websites"></div>
    <select id="status" aria-label="Filter status">${Object.entries({"":"All statuses",online:"Online",available:"Pages & sign-ins",unavailable:"Missed or offline",offline:"Offline",missing:"Missed",historical:"Imported",excluded:"Excluded",paused:"Unmonitored",unnamed:"Needs a name",named:"Named",star:"Favorites",new:"New in 24h"}).map(([k,v])=>opt(k,v,filter)).join("")}</select>
-   <select id="net" aria-label="Filter network">${opt("","All networks",net)+networks.map(n=>opt(n,n+".*",net)).join("")}</select>
+   <select id="net" aria-label="Filter network">${opt("","All networks",net)+networks.map(n=>opt(n,netLabel(n),net)).join("")}</select>
    <select id="sort" aria-label="Sort sites">${Object.entries({name:"Site name",label:"Custom name",ip:"IP address",last:"Last seen",first:"Newest",port:"Port"}).map(([k,v])=>opt(k,v,sort)).join("")}</select>
    <div class="switcher">${btn("table","List","runs","only "+(layout==="table"?"chosen":""))}${btn("tiles","Tiles","grid","only "+(layout==="tiles"?"chosen":""))}</div></div>
    <div id="results"></div></section>`;
@@ -286,7 +286,7 @@ function matchesStatus(s,filter){
 function results(){
   const term=query.toLowerCase().trim();
   visible=db.sites.filter(s=>{
-    return matchesStatus(s,filter)&&(!net||s.ip.startsWith(net+"."))&&[s.ip,s.hostname,s.port,s.url,s.landing,s.label,s.notes,s.title,s.category,s.code,s.landing_code,s.landing_mime].join(" ").toLowerCase().includes(term);
+    return matchesStatus(s,filter)&&within(net,s.ip)&&[s.ip,s.hostname,s.port,s.url,s.landing,s.label,s.notes,s.title,s.category,s.code,s.landing_code,s.landing_mime].join(" ").toLowerCase().includes(term);
   });
   visible.sort((a,b)=>sort==="label"?(a.label||"\uffff").localeCompare(b.label||"\uffff",undefined,{numeric:true}):sort==="name"?nameOf(a).localeCompare(nameOf(b),undefined,{numeric:true}):sort==="ip"?sortIp(a.ip)-sortIp(b.ip)||a.port-b.port:sort==="port"?a.port-b.port:b[sort]-a[sort]);
   $("#count").textContent=`${num(visible.length)} ${visible.length===1?"endpoint":"endpoints"}`;
@@ -445,7 +445,10 @@ function settingsView(){
   return heading("Settings","Configure local discovery, appearance and integrations.")+
   `<form id="settings"><div class="split"><div>
   <section class="panel"><h2>Network scope</h2>
-  ${area("ranges","Private IP addresses, ranges or CIDRs",c.ranges,2)}
+  ${area("map_networks","Inventory networks (optional IPv4 CIDRs)",c.map_networks,2)}
+  <small>Group records on the map and include known devices from enabled integrations. Large networks such as a /16 can be viewed here without adding scan targets.</small>
+  ${area("ranges","Active checks · private IPs, ranges or CIDRs",c.ranges,2)}
+  <small>Up to 4,096 addresses and 135,000 web checks per job.</small>
   ${area("ports","Web ports and port ranges",c.ports,6)}
   ${area("exclude","Exclude IPs, ranges or IP:port pairs",c.exclude)}
   ${toggle("ping","Ping devices","Send one ICMP echo per address included in the scan.")}
@@ -770,7 +773,7 @@ setInterval(async()=>{
     const old=db,past=snapshot;await refresh();
     const insightsChanged=old.settings.unifi!==db.settings.unifi||old.unifiRevision!==db.unifiRevision;
     const namesChanged=old.nameRevision!==db.nameRevision;
-    const inventoryChanged=insightsChanged||namesChanged||old.deviceFavorites.join()!==db.deviceFavorites.join()||old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||
+    const inventoryChanged=insightsChanged||namesChanged||old.settings.map_networks!==db.settings.map_networks||old.settings.ranges!==db.settings.ranges||old.deviceFavorites.join()!==db.deviceFavorites.join()||old.active||db.active||db.runs[0]?.id!==old.runs[0]?.id||
       old.settings.pihole!==db.settings.pihole||old.settings.reverse_dns!==db.settings.reverse_dns||
       (old.pluginBusy&&!db.pluginBusy)||past!==snapshot;
     const resultsChanged=inventoryChanged&&["home","sites","devices","network","history","activity","runs","services"].includes(page);

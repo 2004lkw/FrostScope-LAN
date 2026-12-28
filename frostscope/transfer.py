@@ -5,6 +5,7 @@ import io
 import json
 from datetime import datetime, timezone
 from html import escape
+from ipaddress import IPv4Address, IPv4Network
 
 from flask import Response
 
@@ -300,7 +301,10 @@ def extra_fields(host):
 
 def network_file(hosts, fmt, columns=None, subnet=None, snapshot=None, unifi=False):
     if subnet and subnet != "all":
-        hosts = [h for h in hosts if h["ip"].rsplit(".", 1)[0] == subnet]
+        if not isinstance(subnet, str):
+            raise ValueError("Choose an IPv4 network.")
+        net = IPv4Network(subnet if "/" in subnet else subnet + ".0/24")
+        hosts = [h for h in hosts if IPv4Address(h["ip"]) in net]
         if not hosts:
             raise ValueError("Choose a subnet within your configured network.")
     data = [

@@ -15,10 +15,10 @@ function exportDialog(initial) {
     ${btn("close","Cancel")}</div>
   </form>`);
   $("#export").fromView = initial;
-  reportOptions();
+  reportOptions().catch(problem);
 }
 
-function reportOptions() {
+async function reportOptions() {
   const form = $("#export"), report = form.elements.report.value;
   const current = form.fromView === report;
   let choice = "";
@@ -28,11 +28,18 @@ function reportOptions() {
     choice = `<label>Rows<select name="scope">${current?opt("view",`Current view (${num(visible.length)})`,"view"):""}
       ${Object.entries(rows).map(([k,v])=>opt(k,`${v} (${num(websiteSelection(k).length)})`)).join("")}</select></label>`;
   } else if (report === "network") {
+    let groups=networkNets;
+    if(!current){
+      $("#downloadReport").disabled=true;
+      const records=await api("network");
+      if(!form.isConnected||form.elements.report.value!==report)return;
+      groups=networkGroups(records,db.boundaries);
+    }
     const net=current?(page==="devices"?deviceFilter.subnet:page==="unifi"?"all":mapSubnet):"all";
     const rows=current?(page==="unifi"?insightSelection():page==="devices"?filteredDevices():[]):[];
     choice = `${current&&snapshot?`<p>Saved view · ${esc(date(snapshot.ts))} · #${snapshot.run}</p>`:""}
       <label>Rows<select name="subnet">${rows.length?opt("view",`Current view (${num(rows.length)})`,"view"):""}
-      ${subnetOptions(rows.length?"view":net,current?networkNets:db.subnets)}</select></label>`;
+      ${subnetOptions(rows.length?"view":net,groups)}</select></label>`;
   } else if (report === "services") {
     const select = (name,label,items,value) => `<label>${label}<select name="${name}">${Object.entries(items)
       .map(([k,v])=>opt(k,v,value)).join("")}</select></label>`;
@@ -65,7 +72,7 @@ function updateColumnCount(checked) {
 
 document.addEventListener("change", e=>{
   if (e.target.form?.id !== "export") return;
-  if (e.target.name === "report") reportOptions();
+  if (e.target.name === "report") reportOptions().catch(problem);
   if (e.target.name === "column") updateColumnCount();
   if (e.target.name === "format") $("#downloadReport span").textContent = "Download " + e.target.value.toUpperCase();
 });

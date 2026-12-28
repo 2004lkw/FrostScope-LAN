@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from frostscope import names, network_history, probe, reachability, services, store
+from frostscope import names, network_history, probe, reachability, scope, services, store, unifi
 from frostscope.app import create
 
 
@@ -35,6 +35,68 @@ class MapTests(unittest.TestCase):
 
     def network(self):
         return {x["ip"]: x for x in self.client.get("/api/network").json}
+
+    def test_large_inventory_is_sparse_and_independent_of_active_checks(self):
+        self.assertEqual(len(scope.ips("172.16.0.0/20")), 4096)
+        with self.assertRaisesRegex(ValueError, "4,096"):
+            scope.ips("172.16.0.0/16")
+        before = self.client.get("/api/state").json
+        self.post("settings", map_networks="172.16.91.7/16,172.16.0.0/24, 192.168.50.0/23")
+        state = self.client.get("/api/state").json
+        self.assertEqual(state["boundaries"], ["172.16.0.0/16", "192.168.50.0/23"])
+        self.assertEqual(state["addresses"], before["addresses"])
+        self.assertEqual(state["settings"]["ranges"], before["settings"]["ranges"])
+        self.assertEqual(len(self.network()), before["addresses"])
+        allowed = unifi.permitted(state["settings"])
+        self.assertIn("172.16.255.255", allowed)
+        self.assertNotIn("192.168.50.253", allowed)
+        self.assertNotIn("172.17.0.0", allowed)
+        self.assertNotIn("bad", allowed)
+        ip = "172.16.255.254"
+        self.post("network/name", ip=ip, label="Library")
+        self.post("network/favorite", ip=ip, favorite=True)
+        record = self.network()[ip]
+        self.assertEqual((record["status"], record["ping"]), ("Unknown", "untested"))
+        self.assertTrue(record["inventory_only"])
+        self.assertEqual(len(self.network()), before["addresses"] + 1)
+        with self.store.open(True) as db:
+            db.execute("INSERT INTO runs(id,mode) VALUES(1,'full')")
+            network_history.capture(db, None, 1)
+        self.post("settings", map_networks="192.168.51.3/30")
+        self.assertNotIn(ip, self.network())
+        saved = self.client.get("/api/network/history/1").json
+        self.assertEqual(saved["boundaries"], state["boundaries"])
+        exported = self.post(
+            "export",
+            run=1,
+            report="network",
+            subnet="172.16.0.0/16",
+            columns=["IP address", "Device name"],
+        ).data.decode("utf-8-sig")
+        self.assertEqual(list(csv.reader(io.StringIO(exported)))[1:], [[ip, "Library"]])
+        small = self.post(
+            "export", report="network", subnet="192.168.51.0/30", columns=["IP address"]
+        ).data.decode("utf-8-sig")
+        self.assertEqual(len(small.splitlines()), 5)
+        for bad in ("192.168.50.0/33", "bad", "::/0", "192.168.50.0/16-19"):
+            self.assertEqual(
+                self.client.post("/api/settings", json={"map_networks": bad}).status_code, 400
+            )
+
+    def test_cidr_boundaries_and_map_only_dns_are_saved_without_fabricating_responses(self):
+        self.post("settings", ranges="192.168.50.0/23", map_networks="172.20.0.0/16", pihole=True)
+        with self.store.open(True) as db, patch("frostscope.dns_records.aliases") as aliases:
+            aliases.return_value = {"172.20.3.7": ["desk.test"], "172.21.3.7": ["outside.test"]}
+            plugin = unittest.mock.Mock()
+            plugin.configured.return_value = ([], "test")
+            db.execute("INSERT INTO runs(id,mode) VALUES(2,'full')")
+            network_history.capture(db, plugin, 2)
+        view = self.client.get("/api/network/history/2").json
+        self.assertEqual(view["boundaries"], ["172.20.0.0/16", "192.168.50.0/23"])
+        self.assertEqual(len(view["hosts"]), 513)
+        self.assertEqual(view["hosts"][0]["dns_aliases"], ["desk.test"])
+        self.post("settings", pihole=False)
+        self.assertEqual(len(self.client.get("/api/network/history/2").json["hosts"]), 512)
 
     def test_device_name_is_independent_of_websites_and_saved_per_snapshot(self):
         ip = "192.168.51.1"

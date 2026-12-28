@@ -304,6 +304,49 @@ test("updating a subnet keeps the same button, keyboard tab stop and address hin
   assert.equal(app.refreshNetworkMap(),false);
 });
 
+test("large networks render one level at a time and gaps cross real page boundaries",()=>{
+  const {app}=dashboard();
+  app.insightText=()=>"";
+  vm.runInContext('db={settings:{map_networks:"172.20.0.0/16"}};networkNets=["172.20.0.0/16"]',app);
+  const rows=["172.20.99.254","172.20.99.255","172.20.100.0","172.20.100.1","172.20.100.3",
+    "172.20.255.255"].map((ip,i)=>({ip,status:i===5?"Responding":"No response",web:[],services:[],
+      ping:i===5?"reply":"silent"}));
+  app.rows=rows;
+  vm.runInContext("hosts=new Map(rows.map(h=>[h.ip,h]))",app);
+  const data=app.subnetData("172.20.0.0/16");
+  assert.equal(data.addresses.length,256);
+  assert.equal(data.addresses[0].emptyBlock,true);
+  assert.equal(data.addresses[99].status,"Unknown");
+  assert.match(data.gap,/172.20.99.254–172.20.100.1 · 4 addresses/);
+  assert.equal(data.addresses[255].ip,"172.20.255.0/24");
+  assert.equal(data.addresses[255].status,"Responding");
+  const grid=app.networkCards();
+  assert.equal(grid.match(/class="addressCell /g).length,256);
+  assert.match(grid,/65,536 addresses/);
+  assert.match(grid,/network-zoom" data-id="172.20.255.0\/24"/);
+  assert.equal(app.subnetData("172.20.255.0/24").addresses[255],rows[5]);
+  assert.match(app.subnetCard("172.20.255.0/24"),/network-host" data-id="172.20.255.255"/);
+  assert.equal(app.subnetPath("172.20.255.0/24").join(),"172.20.0.0/16");
+});
+
+test("all IPv4 prefix lengths fit in 256 squares, including tiny and nested networks",()=>{
+  const {app}=dashboard();
+  vm.runInContext('db={settings:{}}',app);
+  for(let prefix=0;prefix<=32;prefix++){
+    const {addresses,range,step}=app.subnetData("0.0.0.0/"+prefix);
+    assert.equal(addresses.length*step,range.size);
+    assert.ok(addresses.length<=256);
+    if(prefix<24)assert.equal(app.bounds(addresses.at(-1).ip).end,range.end);
+  }
+  assert.equal(app.within("0.0.0.0/0","255.255.255.255"),true);
+  assert.equal(app.within("192.0.2.128/25","192.0.2.127"),false);
+  assert.equal(app.within("192.0.2.128/25","192.0.2.255"),true);
+  assert.equal(app.subnetPath("172.24.16.0/24",["172.16.0.0/12"]).join(),"172.16.0.0/12,172.24.0.0/16");
+  const rows=[{ip:"192.0.2.7"},{ip:"192.0.2.128"},{ip:"192.0.3.1"}];
+  assert.equal(app.networkGroups(rows,["192.0.2.128/25"]).join(),"192.0.2.0/25,192.0.2.128/25,192.0.3");
+  assert.equal(app.networkGroups(rows,["192.0.2.0/23"]).join(),"192.0.2.0/23");
+});
+
 test("one update action for FrostScope with warnings only for actual runtime problems",()=>{
   const {app}=dashboard();
   const browser={connected:true,image:"0.10.0",version:"0.11.2",required:"0.10.0",managed:true};

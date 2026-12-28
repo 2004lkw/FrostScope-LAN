@@ -251,7 +251,7 @@ body:has(#settings) #notice{bottom:94px}
 .subnetCard{padding:16px;container-type:inline-size;min-width:0}
 .subnetCard .section{margin:0 0 13px}
 .subnetCard h2{font-size:17px;margin-bottom:2px;font-variant-numeric:tabular-nums}
-.addressGrid{display:grid;aspect-ratio:1;grid-template:repeat(16,minmax(0,1fr))/repeat(16,minmax(0,1fr));gap:clamp(2px,.72cqw,4px);
+.addressGrid{display:grid;aspect-ratio:var(--cols)/var(--rows);max-width:calc(var(--cols) * 47px);min-height:38px;grid-template:repeat(var(--rows),minmax(0,1fr))/repeat(var(--cols),minmax(0,1fr));gap:clamp(2px,.72cqw,4px);
   background-color:#0a1726;border:1px solid #233852;padding:5px;border-radius:9px}
 .addressCell{padding:0;min-width:0;min-height:0;border-radius:clamp(2px,.75cqw,5px);border:none;
   font:500 clamp(10px,2.3cqw,13px) Consolas,monospace;color:#bed1e5;transition:transform .12s}

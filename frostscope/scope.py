@@ -1,6 +1,7 @@
 """Input validation shared by scheduling, one-off jobs, exclusions and import."""
 
 import re
+from bisect import bisect_right
 from ipaddress import IPv4Address, IPv4Network
 from urllib.parse import urlsplit
 
@@ -9,6 +10,7 @@ from . import catalog, timing
 LAN = tuple(IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 DEFAULTS = {
     "ranges": "192.168.50.1-192.168.50.254",
+    "map_networks": "",
     "ports": "80, 443, 3000, 5000, 5001, 8000, 8006, 8080, 8081, 8096, 8123, 8443, 9000, 9090, 9443, 10000",
     "exclude": "",
     "interval": 60,
@@ -54,6 +56,51 @@ def items(value):
     if not isinstance(value, str) or len(value) > 8192:
         raise ValueError("Invalid list.")
     return [s for s in re.split(r"[\s,]+", value.strip()) if s]
+
+
+def map_prefixes(value):
+    """Canonical IPv4 boundaries for inventory only. Never expand a prefix to hosts."""
+    parts = items(value)
+    if any("/" not in part for part in parts):
+        raise ValueError("Enter network map boundaries in IPv4 CIDR notation.")
+    try:
+        nets = sorted({IPv4Network(part, strict=False) for part in parts})
+    except ValueError:
+        raise ValueError("Check the network map CIDRs. Use an IPv4 address and prefix length.") from None
+    roots = []
+    for net in nets:
+        if not roots or not net.subnet_of(roots[-1]):
+            roots.append(net)
+    return roots
+
+
+class Inventory:
+    """Membership test for saved inventory records, independent of active checks."""
+
+    def __init__(self, cfg):
+        self.targets = ips(cfg["ranges"])
+        self.prefixes = map_prefixes(cfg.get("map_networks", ""))
+        self.starts = [int(n.network_address) for n in self.prefixes]
+        self.excluded = blocked(cfg["exclude"])
+
+    def __contains__(self, ip):
+        if (ip, None) in self.excluded:
+            return False
+        if ip in self.targets:
+            return True
+        try:
+            address = IPv4Address(ip)
+        except ValueError:
+            return False
+        i = bisect_right(self.starts, int(address)) - 1
+        return i >= 0 and address in self.prefixes[i]
+
+
+def map_boundaries(cfg):
+    # Unmasked IPs and ranges keep the traditional address pages in the UI.
+    masks = [p for p in items(cfg["ranges"]) if "/" in p]
+    masks.extend(items(cfg.get("map_networks", "")))
+    return [str(net) for net in map_prefixes(",".join(masks))]
 
 
 def ips(value):
@@ -116,6 +163,8 @@ def validate(cfg):
     for k, v in DEFAULTS.items():
         if type(cfg.get(k)) is not type(v):
             raise ValueError("Invalid setting: " + k)
+    cfg = dict(cfg, map_networks="\n".join(map(str, map_prefixes(cfg["map_networks"]))))
+    map_boundaries(cfg)
     for k, lo, hi in (
         ("interval", 0, 43200),
         ("screenshot_hours", 0, 720),

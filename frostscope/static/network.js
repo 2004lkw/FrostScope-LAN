@@ -3,18 +3,76 @@
 let mapSubnet = "all", mapLimit = 16;
 let hosts = new Map();
 const mapLayers = {web:true, services:true, ping:true, dns:true, unifi:true};
-const subnetOf = ip => ip.slice(0,ip.lastIndexOf("."));
-const subnetOptions = (selected,nets=networkNets) => opt("all","All networks",selected) +
-  nets.map(net=>opt(net,net+".0/24",selected)).join("");
+// Use unsigned arithmetic throughout, including /0 and the upper half of IPv4.
+const pageOf = ip => ip.slice(0,ip.lastIndexOf("."));
+const netLabel = net => net.includes("/")?net:net+".0/24";
+const ipText = value => [24,16,8,0].map(n=>Math.floor(value/2**n)%256).join(".");
+function bounds(net){
+  const [ip,prefix]=netLabel(net).split("/");
+  const start=sortIp(ip), size=2**(32-Number(prefix));
+  return {start,size,prefix:Number(prefix),end:start+size};
+}
+const includesIp = (range,n) => n>=range.start && n<range.end;
+function within(net,ip){
+  return net==="all"||!net||includesIp(bounds(net),sortIp(ip));
+}
+
+// A mask in Settings is authoritative. For a plain range with no mask, keep
+// address pages, splitting any page that would overlap an explicit subnet.
+function networkGroups(items,masks=[]){
+  const parts=masks.map(bounds), nets=new Set(masks);
+  for(const {ip} of items){
+    const n=sortIp(ip);
+    if(parts.some(p=>includesIp(p,n)))continue;
+    let start=n-n%256, size=256, prefix=24;
+    while(parts.some(p=>p.start>=start&&p.start<start+size)){
+      size/=2;prefix++;
+      start=n-n%size;
+    }
+    nets.add(prefix===24?pageOf(ip):ipText(start)+"/"+prefix);
+  }
+  return [...nets].sort((a,b)=>bounds(a).start-bounds(b).start);
+}
+function subnetPath(net,nets=networkNets){
+  if(net==="all"||nets.includes(net))return [];
+  const sub=bounds(net);
+  const root=nets.find(item=>{
+    const parent=bounds(item);
+    return sub.start>=parent.start&&sub.end<=parent.end;
+  });
+  if(!root)return [];
+  const trail=[root];
+  for(let p=childPrefix(bounds(root).prefix);p<sub.prefix&&p<=24;p=childPrefix(p)){
+    const size=2**(32-p);
+    trail.push(ipText(sub.start-sub.start%size)+"/"+p);
+  }
+  return trail;
+}
+const childPrefix = p => Math.min(24,(Math.floor(p/8)+1)*8);
+const validSubnet = net => net==="all"||networkNets.includes(net)||subnetPath(net).length>0;
+function subnetOptions(selected,nets=networkNets){
+  const extra=selected==="view"||selected==="all"||nets.includes(selected)?[]:
+    [...subnetPath(selected,nets).slice(1),selected];
+  return opt("all","All networks",selected)+[...nets,...extra].map(net=>opt(net,netLabel(net),selected)).join("");
+}
+function mapRecord(ip){
+  const stored=hosts.get(ip);
+  if(stored)return stored;
+  if(!snapshot&&db.settings.map_networks?.split("\n").some(net=>net&&within(net,ip))){
+    return {ip,inventory_only:true,web:[],services:[],status:"Unknown",ping:"untested"};
+  }
+}
 
 function pingLabel(h) {
   if (h.excluded) return "Excluded";
+  if (h.inventory_only) return "Inventory only";
   if (!pingOn()) return "Ping off";
   return {reply:`Ping ${h.latency} ms`, silent:"No ping reply", unavailable:"Ping unavailable",
           untested:"Not pinged"}[h.ping];
 }
 
 function addressLabel(h) {
+  if (h.block) return h.label;
   if (h.excluded) return [h.ip,h.device_name,"Excluded"].filter(Boolean).join(" · ");
   return [h.ip,h.device_name,insightText(h),...(h.labels||[]),h.hostname,...(h.dns_aliases||[]),pingLabel(h),h.web.length ? "Web " + h.web.map(w=>w.port).join(", ") : "",
     ...h.services.map(s=>s.name+" "+s.port)].filter(Boolean).join(" · ");
@@ -24,6 +82,7 @@ function cellColor(h){
   return responseColor(h)+(mapLayers.unifi&&h.unifi?.live?" unifiMark":"");
 }
 function responseColor(h) {
+  if (h.emptyBlock) return "outside";
   if (h.excluded) return "denied";
   const channels = [];
   if (h.web.length && mapLayers.web) channels.push("web");
@@ -37,40 +96,76 @@ function responseColor(h) {
   return h.ping === "unavailable" ? "unavailable" : "untested";
 }
 
+function blockCell(ip,items,size) {
+  const online=items.filter(h=>h.status==="Responding").length;
+  const quiet=items.filter(h=>h.status==="No response").length;
+  const excluded=items.length&&items.every(h=>h.excluded);
+  const flag=fn=>items.some(fn)?[true]:[];
+  const status=online?"Responding":quiet===size?"No response":"Unknown";
+  return {ip,block:true,emptyBlock:!items.length,excluded,status,
+    label:`${ip} · ${num(online)} responding · ${num(quiet)} no response · ${num(items.length)} of ${num(size)} recorded`,
+    ping:items.some(h=>h.ping==="reply")?"reply":"untested",
+    web:flag(h=>h.web.length),services:flag(h=>h.services.length),
+    hostname:items.some(hasDns),unifi:{live:items.some(h=>h.unifi?.live),dns:[]}};
+}
+
 function subnetData(net) {
-  const addresses = [];
-  let quiet = 0, longest = 0, last = 0, online = 0, eligible = 0;
-  for (let i=0;i<256;i++) {
-    const h = hosts.get(net+"."+i);
-    addresses.push(h);
-    quiet = h?.status === "No response" ? quiet+1 : 0;
-    if (quiet > longest) {longest=quiet;last=i}
-    if (!h) continue;
+  const range=bounds(net), aggregate=range.prefix<24, prefix=childPrefix(range.prefix);
+  const step=aggregate?2**(32-prefix):1;
+  const addresses=Array.from({length:range.size/step},()=>aggregate?[]:undefined);
+  let quiet=0,longest=0,last=0,previous=-2,online=0,eligible=0;
+  // The API returns numeric address order. Missing and excluded rows break a gap.
+  for (const h of hosts.values()) {
+    const n=sortIp(h.ip);
+    if(!includesIp(range,n))continue;
+    const index=Math.floor((n-range.start)/step);
+    if(aggregate)addresses[index].push(h);
+    else addresses[index]=h;
+    quiet=h.status==="No response"&&!h.excluded?(previous+1===n?quiet+1:1):0;
+    if (quiet>longest){longest=quiet;last=n}
+    previous=n;
     if (!h.excluded) eligible++;
-    if (h.status === "Responding") online++;
+    if (h.status==="Responding") online++;
   }
-  const span = longest > 1 ? `.${last-longest+1}–.${last} · ${longest} addresses` : `.${last}`;
-  const gap = longest ? `Longest stretch with no response <b>${span}</b>` : "No confirmed gaps";
-  return {addresses, count:`${online} of ${eligible} responding`, gap};
+  if(aggregate)addresses.forEach((items,i)=>{
+    const ip=ipText(range.start+i*step);
+    addresses[i]=blockCell(ip+"/"+prefix,items,step);
+  });
+  const end=n=>aggregate?ipText(n):"."+n%256;
+  const span=longest>1?`${end(last-longest+1)}–${end(last)} · ${num(longest)} addresses`:end(last);
+  const gap=longest?`Longest stretch with no response <b>${span}</b>`:"No confirmed gaps";
+  const count=aggregate?
+    `${num(online)} responding · ${num(eligible)} records · ${num(range.size)} addresses · /${prefix} per square`:
+    `${num(online)} of ${num(eligible)} responding`;
+  return {addresses,count,gap,aggregate,range,step};
 }
 
 function subnetCard(net) {
-  const {addresses,count,gap} = subnetData(net);
-  const first = addresses.findIndex(Boolean);
-  const cells = addresses.map((h,i)=>{
-    if (!h) return '<span aria-hidden="true" class="outside"></span>';
-    const label = esc(addressLabel(h));
+  const {addresses,count,gap,aggregate,range,step}=subnetData(net);
+  const first=aggregate?Math.max(0,addresses.findIndex(h=>!h.emptyBlock)):addresses.findIndex(Boolean);
+  const columns=Math.min(16,addresses.length);
+  const cells=addresses.map((h,i)=>{
+    const n=range.start+i*step;
+    if (!h) {
+      const ip=ipText(n);
+      if(!mapRecord(ip))return '<span aria-hidden="true" class="outside"></span>';
+      return `<button type="button" class="addressCell outside" data-do="network-host" data-empty="1" data-id="${ip}"
+        title="${ip} · No record" aria-label="${ip} · No record" tabindex="${first<0&&i===0?0:-1}"><span>${n%256}</span></button>`;
+    }
+    const label=esc(addressLabel(h));
+    const number=aggregate?ipText(n).split(".")[Math.ceil(childPrefix(range.prefix)/8)-1]:n%256;
     return `<button type="button" class="addressCell ${cellColor(h)}"
-      style="grid-row:${1+Math.floor(i/16)};grid-column:${1+i%16}" data-do="network-host" data-id="${h.ip}"
-      tabindex="${first===i?0:-1}" aria-label="${label}" title="${label}"><span>${i}</span></button>`;
+      data-do="${aggregate?"network-zoom":"network-host"}" data-id="${h.ip}"
+      tabindex="${first===i?0:-1}" aria-label="${label}" title="${label}"><span>${number}</span></button>`;
   });
-  const zoom = mapSubnet === "all" ? net : "all";
+  const zoom=mapSubnet==="all"?net:subnetPath(net).at(-1)||"all";
+  const action=zoom==="all"?"All networks":(mapSubnet==="all"?"Expand ":"Back to ")+netLabel(zoom);
   return `<article class="subnetCard panel" data-anchor="${net}">
-    <div class="section"><div><h2>${net}.0/24</h2><small>${count}</small></div>
-      ${btn("network-zoom",zoom==="all"?"All networks":"Expand "+net+".0/24",zoom==="all"?"grid":"open","only",zoom)}</div>
-    <div class="addressGrid" role="group" aria-label="Addresses in ${net}.0/24">${cells.join("")}</div>
+    <div class="section"><div><h2>${netLabel(net)}</h2><small>${count}</small></div>
+      ${btn("network-zoom",action,mapSubnet==="all"?"open":zoom==="all"?"grid":"back","only",zoom)}</div>
+    <div class="addressGrid" data-cols="${columns}" style="--cols:${columns};--rows:${addresses.length/columns}" role="group" aria-label="Addresses in ${netLabel(net)}">${cells.join("")}</div>
     <div class="quietRange">${gap}</div>
-    <div class="addressHint">Select a square for details</div>
+    <div class="addressHint">${aggregate?"Select a block to zoom in":"Select a square for details"}</div>
   </article>`;
 }
 
@@ -82,7 +177,7 @@ function networkCards() {
 }
 
 function networkSummary() {
-  const selected = Array.from(hosts.values()).filter(h=>mapSubnet==="all" || subnetOf(h.ip)===mapSubnet);
+  const selected = Array.from(hosts.values()).filter(h=>within(mapSubnet,h.ip));
   const count = fn=>num(selected.filter(fn).length);
   const totals = {web:count(h=>h.web.length),services:count(h=>h.services.length),ping:count(h=>h.ping==="reply")};
   if(selected.some(h=>h.ping==="unavailable")&&!selected.some(h=>["reply","silent"].includes(h.ping)))totals.ping="Unavailable";
@@ -94,12 +189,13 @@ function networkSummary() {
       aria-label="${label}" ${mapLayers[k]?"checked":""}><i></i>${label} <b>${totals[k]}</b></label>`).join("");
   const unavailable = selected.some(h=>h.ping==="unavailable");
   const legend = [["silent","No response"],["untested","Untested"],["denied","Excluded"],
-    ["filtered","Hidden layer"],["outside","Outside scope"],["unavailable","Ping unavailable"]];
+    ["filtered","Hidden layer"],["outside","No record"],["unavailable","Ping unavailable"]];
   return `<section class="mapToolbar panel">
     <div class="row wrap"><select id="mapSubnet" aria-label="Subnet">${subnetOptions(mapSubnet)}</select>
       <div class="row wrap mapLayers" role="group" aria-label="Map layers">${layers}</div>
       <div class="mapStats"><b>${count(h=>h.status==="Responding")} responding</b>
-        <small>${count(h=>h.status==="No response")} with no response</small></div></div>
+        <small>${count(h=>h.status==="No response")} with no response</small>
+        <a id="openDevices" href="#devices">Full network ${icon("arrow",14)}</a></div></div>
     <div class="mapLegend">${legend.filter(([k])=>k!=="unavailable"||unavailable)
       .map(([k,label])=>`<span><i class="${k}"></i>${label}</span>`).join("")}</div>
     ${pingWarning(selected)}
@@ -107,7 +203,7 @@ function networkSummary() {
 }
 
 function networkView() {
-  return heading("Network map","Each square is one IP, from .0 to .255. Split colors show multiple responses.",
+  return heading("Network map","Select a block to zoom in, or an address for details. Split colors show multiple responses.",
     networkActions()) + `<div id="mapStatus">${snapshotBar()}</div>` +
     `<div id="mapContent">${networkSummary()}${networkCards()}</div>`;
 }
@@ -129,7 +225,8 @@ function refreshNetworkMap() {
     const hint = card.querySelector(".addressHint");
     for (const [i,h] of addresses.entries()) {
       const cell = cells[i];
-      if (cell.dataset.id!==h?.ip) return false;
+      if ((cell.dataset.empty?undefined:cell.dataset.id)!==h?.ip) return false;
+      if(!h&&!!cell.dataset.empty!==!!mapRecord(ipText(bounds(net).start+i)))return false;
       if (!h) continue;
       const color = "addressCell "+cellColor(h), label = addressLabel(h);
       if (cell.className!==color) cell.className=color;
@@ -160,7 +257,7 @@ function chooseSubnet(net) {
 }
 
 function networkDetails(ip) {
-  const h=hosts.get(ip);
+  const h=mapRecord(ip);
   if (!h) return;
   const web=h.web.map(siteAt).filter(Boolean);
   const names=(h.labels||[]).filter(label=>label!==h.device_name);
@@ -181,8 +278,10 @@ document.addEventListener("change",e=>{
   if (e.target.id === "mapSubnet") chooseSubnet(e.target.value);
   if (e.target.dataset.layer) {
     mapLayers[e.target.dataset.layer]=e.target.checked;
-    for (const cell of document.querySelectorAll(".addressCell")) {
-      cell.className="addressCell "+cellColor(hosts.get(cell.dataset.id));
+    for(const card of document.querySelectorAll(".subnetCard")){
+      const data=subnetData(card.dataset.anchor);
+      const cells=card.querySelector(".addressGrid").children;
+      data.addresses.forEach((h,i)=>{if(h)cells[i].className="addressCell "+cellColor(h)});
     }
   }
 });
@@ -198,12 +297,13 @@ document.addEventListener("pointerover",showAddress);
 document.addEventListener("focusin",showAddress);
 document.addEventListener("keydown",e=>{
   if (!e.target.matches(".addressCell")) return;
-  const steps={ArrowUp:-16,ArrowDown:16,ArrowRight:1,ArrowLeft:-1};
+  const grid=e.target.parentElement,cols=Number(grid.dataset.cols);
+  const steps={ArrowUp:-cols,ArrowDown:cols,ArrowRight:1,ArrowLeft:-1};
   if (!Object.hasOwn(steps,e.key)) return;
   e.preventDefault();
-  const ip=e.target.dataset.id, net=subnetOf(ip), step=steps[e.key];
-  for (let i=Number(ip.split(".")[3])+step;i>=0&&i<256;i+=step) {
-    const next=e.target.parentElement.querySelector(`[data-id="${net}.${i}"]`);
-    if (next) {e.target.tabIndex=-1;next.tabIndex=0;next.focus();break}
+  const cells=[...grid.children],step=steps[e.key];
+  for(let i=cells.indexOf(e.target)+step;i>=0&&i<cells.length;i+=step){
+    const next=cells[i];
+    if(next.dataset.id){e.target.tabIndex=-1;next.tabIndex=0;next.focus();break}
   }
 });

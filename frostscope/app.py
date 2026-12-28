@@ -235,6 +235,7 @@ def create(directory_path=None, password=None, scheduler=False):
                 browserVersion=pictures.version,
                 browserNavigation=pictures.navigation,
                 addresses=len(addresses),
+                boundaries=scope.map_boundaries(cfg),
                 subnets=sorted(
                     {ip.rsplit(".", 1)[0] for ip in addresses},
                     key=lambda s: tuple(map(int, s.split("."))),
@@ -271,13 +272,14 @@ def create(directory_path=None, password=None, scheduler=False):
     @app.post("/api/network/name")
     def name_device():
         data = body()
-        ip = str(scope.private(str(data.get("ip", ""))))
+        ip = str(scope.IPv4Address(str(data.get("ip", ""))))
         label = data.get("label")
         if not isinstance(label, str) or len(label) > 90 or not label.isprintable():
             raise ValueError("Use a single line of up to 90 characters for the device name.")
         label = label.strip()
         with store.open(True) as db:
-            if ip not in scope.ips(settings(db)["ranges"]):
+            inventory = scope.Inventory(settings(db))
+            if ip not in inventory.targets and ip not in inventory:
                 raise ValueError("Choose an address in Full network.")
             row = db.execute("SELECT label FROM host_labels WHERE ip=?", (ip,)).fetchone()
             if "previous" in data and data["previous"] != (row[0] if row else ""):
@@ -292,13 +294,14 @@ def create(directory_path=None, password=None, scheduler=False):
     @app.post("/api/network/favorite")
     def favorite_device():
         data = body()
-        ip = str(scope.private(str(data.get("ip", ""))))
+        ip = str(scope.IPv4Address(str(data.get("ip", ""))))
         favorite = data.get("favorite")
         if type(favorite) is not bool:
             raise ValueError("Choose whether to favorite this device.")
         with store.open(True) as db:
             if favorite:
-                if ip not in scope.ips(settings(db)["ranges"]):
+                inventory = scope.Inventory(settings(db))
+                if ip not in inventory.targets and ip not in inventory:
                     raise ValueError("Choose an address in Full network.")
                 db.execute("INSERT OR IGNORE INTO host_favorites VALUES(?,?)", (ip, now()))
             else:
@@ -444,7 +447,9 @@ def create(directory_path=None, password=None, scheduler=False):
         with jobs.lock, store.open(True) as db:
             old = settings(db)
             cfg = scope.validate(catalog.merge(old, incoming))
-            if insights.lock.locked() and any(cfg[k] != old[k] for k in ("unifi", "ranges", "exclude")):
+            if insights.lock.locked() and any(
+                cfg[k] != old[k] for k in ("unifi", "ranges", "exclude", "map_networks")
+            ):
                 raise ValueError("Wait for the UniFi refresh to finish.")
             if plugin.lock.locked() and not cfg["pihole"]:
                 raise ValueError("Wait for Pi-hole Sync to finish.")

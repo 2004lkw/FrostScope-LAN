@@ -28,8 +28,8 @@ def display_name(device):
 
 
 def permitted(cfg):
-    denied = scope.blocked(cfg["exclude"])
-    return {ip for ip in scope.ips(cfg["ranges"]) if (ip, None) not in denied}
+    # Filter records returned by configured controllers. No per-client requests.
+    return scope.Inventory(cfg)
 
 
 def forget(db, uid):

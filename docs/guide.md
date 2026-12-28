@@ -41,13 +41,17 @@ For more room on a tablet, tap the expand icon beside **30-day history**. It hid
 
 The panel icon at the top left hides or shows the sidebar across the dashboard. The browser remembers your choice on that device. On narrow screens, use the **Menu** button to open a temporary drawer.
 
-**Full network** groups results by IP. Select a subnet or all networks, then search for a name, IP, service or port. Choose **All addresses** to see every IP in scope or **DNS without response** to review named addresses with no current positive check. Select an IP for details.
+**Full network** groups results by IP. Select a subnet or all networks, then search for a name, IP, service or port. Choose **All records** to include untested entries or **DNS without response** to review named addresses with no current positive check. Select an IP for details.
 
 In **Custom name**, select **Add name** or the current device name. Save an empty field to clear it. The name follows the IP, even if DHCP later assigns that IP to another device. Website labels appear underneath and remain independent. You can also edit the device name in the map details or UniFi Insights. Saved scans are read-only.
 
 On tablets, device details wrap into labeled rows. With UniFi Insights enabled, the MAC address, registered vendor, copy button, signal and band stay together for each client. Search by vendor or select an IP to see its [IEEE prefix](unifi-insights.md#mac-vendors).
 
-**Network map** shows a 16 × 16 grid for each /24. Toggle **Web**, **Services**, **Ping** and **DNS** to compare results. Split colors mark multiple responses. A violet outline indicates a DNS name. The longest consecutive stretch without a response appears below the grid.
+**Network map** uses the CIDRs in **Settings → Network scope**. Enter a larger boundary under **Inventory networks** to group existing records, enabled UniFi clients and saved Pi-hole names. This field accepts IPv4 prefixes from /0 through /32. It never adds active checks. Unmasked ranges use /24 pages where no boundary is specified.
+
+A /16 opens as 256 blocks. Select a block to see individual addresses, then choose **Full network** to view or export those records. Select an empty address in a live inventory network to name or favorite it. Dashed squares have no record. Only consecutive addresses with confirmed negative results count toward the longest gap.
+
+Toggle **Web**, **Services**, **Ping** and **DNS** to compare results. Split colors mark multiple response types within a block or address. A violet outline indicates a DNS name. New snapshots remember the boundaries in effect when saved.
 
 Reverse lookups have a five-second budget per scan. Deferred addresses get priority later. For separate DNS servers on different subnets, configure the resolver to route the reverse zones. Names appear separately from custom labels and never count as a response.
 

@@ -2,8 +2,9 @@
 
 import json
 import zlib
+from ipaddress import IPv4Address
 
-from . import dns_records, oui, reachability, unifi
+from . import dns_records, oui, reachability, scope, unifi
 from .store import get, now, rows, settings
 
 RETENTION = 30 * 86400
@@ -17,24 +18,70 @@ def present_devices(devices):
         device["name"] = unifi.display_name(device)
 
 
+def inventory_rows(db, cfg, cached):
+    """Only materialize known records outside active scope, even for very large prefixes."""
+    inventory = scope.Inventory(cfg)
+    labels = dict(db.execute("SELECT ip,label FROM host_labels"))
+    pinned = {r[0] for r in db.execute("SELECT ip FROM host_favorites")}
+    history = {r["ip"]: r for r in db.execute("SELECT * FROM host_seen")}
+    known = labels.keys() | cached.keys() | history.keys() | pinned
+    if cfg["unifi"]:
+        known.update(
+            r[0] for r in db.execute("SELECT ip FROM unifi_clients UNION SELECT ip FROM unifi_dns")
+        )
+    for ip in known - inventory.targets:
+        if ip not in inventory:
+            continue
+        host = dict(
+            ip=ip,
+            inventory_only=True,
+            excluded=False,
+            ping="untested",
+            status="Unknown",
+            web=[],
+            services=[],
+            last=None,
+            latency=None,
+            checked=None,
+        )
+        if ip in labels:
+            host["device_name"] = labels[ip]
+        if ip in pinned:
+            host["pinned"] = True
+        if ip in history:
+            host.update(first_seen=history[ip]["first"], last_seen=history[ip]["last"])
+        yield host
+
+
+def visible(h):
+    return not h.get("inventory_only") or any(
+        h.get(k) for k in ("device_name", "pinned", "last_seen", "dns_aliases", "unifi")
+    )
+
+
 def current(db, plugin, *, for_snapshot=False):
+    cfg = settings(db)
     hosts = reachability.network(db)
-    if plugin and settings(db)["pihole"]:
+    cached = {}
+    if plugin and cfg["pihole"]:
         try:
             servers, _ = plugin.configured()
             cached = dns_records.aliases(db, servers)
         except (ValueError, OSError):
             cached = {}
-        for h in hosts:
-            if not h["excluded"] and h["ip"] in cached:
-                h["dns_aliases"] = cached[h["ip"]]
-    if settings(db)["unifi"]:
+    if cfg["map_networks"]:
+        hosts.extend(inventory_rows(db, cfg, cached))
+        hosts.sort(key=lambda h: IPv4Address(h["ip"]))
+    for h in hosts:
+        if not h["excluded"] and h["ip"] in cached:
+            h["dns_aliases"] = cached[h["ip"]]
+    if cfg["unifi"]:
         unifi.enrich(db, hosts)
         if not for_snapshot:
             for host in hosts:
                 if "unifi" in host:
                     present_devices(host["unifi"]["devices"])
-    return hosts
+    return [h for h in hosts if visible(h)]
 
 
 def prune(db):
@@ -53,7 +100,9 @@ def capture(db, plugin, run):
     for h in hosts:
         h["web"] = [entries[w["id"]] for w in h["web"]]
     cfg = settings(db)
-    data = dict(hosts=hosts, ping=cfg["ping"], services=cfg["services"])
+    data = dict(
+        hosts=hosts, ping=cfg["ping"], services=cfg["services"], boundaries=scope.map_boundaries(cfg)
+    )
     payload = zlib.compress(json.dumps(data, separators=(",", ":")).encode(), level=4)
     prune(db)
     db.execute(
@@ -107,4 +156,5 @@ def read(db, run):
         if not cfg["reverse_dns"]:
             for field in ("hostname", "named_at", "name_state"):
                 host.pop(field, None)
+    data["hosts"] = [h for h in data["hosts"] if visible(h)]
     return dict(**data, ts=row["ts"], run=run, mode=row["mode"])

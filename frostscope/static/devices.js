@@ -29,9 +29,9 @@ async function loadNetwork(){
   const items=current?current.hosts:await api("network");
   if(!db||snapshot!==current)return;
   hosts=new Map(items.map(h=>[h.ip,h]));
-  networkNets=[...new Set(items.map(h=>subnetOf(h.ip)))];
-  if(!networkNets.includes(mapSubnet))mapSubnet="all";
-  if(!networkNets.includes(deviceFilter.subnet))deviceFilter.subnet="all";
+  networkNets=networkGroups(items,current?current.boundaries:db.boundaries);
+  if(!validSubnet(mapSubnet))mapSubnet="all";
+  if(!validSubnet(deviceFilter.subnet))deviceFilter.subnet="all";
 }
 
 const networkFocused=()=>document.body.classList.contains("networkFocus");
@@ -174,7 +174,7 @@ async function deviceAction(op,id){
 }
 
 function selectedDevices(){
-  return [...hosts.values()].filter(h=>deviceFilter.subnet==="all" || subnetOf(h.ip)===deviceFilter.subnet);
+  return [...hosts.values()].filter(h=>deviceFilter.subnet==="all" || within(deviceFilter.subnet,h.ip));
 }
 function filteredDevices(){
   const {term,status}=deviceFilter;
@@ -194,7 +194,7 @@ function deviceRows(){
   const headers=labels=>labels.map(label=>`<th scope="col">${label}</th>`).join("");
   const fields=[...identity,...results];
   $("#deviceCount").textContent=`${num(matched.length)} ${matched.length===1?"address":"addresses"}`;
-  $("#deviceRows").innerHTML=!matched.length?empty("No matching addresses","Change your search or select All addresses."):
+  $("#deviceRows").innerHTML=!matched.length?empty("No matching addresses","Change your search or select All records."):
     `<div class="tablebox"><table class="deviceTable${db.settings.unifi?" clientTable":""}${servicesOn()?" withServices":""}"><thead><tr>
       ${headers(identity)}${db.settings.unifi?clientHeaders("UniFi device"):""}${headers(results)}</tr></thead>
       ${matched.slice(0,deviceFilter.limit).map(h=>{
@@ -226,8 +226,8 @@ async function devicesView(){
     ["Web hosts",count(h=>h.web.length)],...(servicesOn()?[["Service hosts",count(h=>h.services.length)]]:[])];
   if(deviceFilter.status==="unifi"&&!db.settings.unifi)deviceFilter.status="known";
   const choices={known:"All known devices",favorites:"Favorites",...(db.settings.unifi?{unifi:"UniFi records"}:{}),online:"Responding",dns:"DNS without response",historical:"Previously seen",
-    silent:"No response",unknown:"Unknown",excluded:"Excluded",all:"All addresses"};
-  return heading("Full network",`${num(available.length)} in scope · ${available.length?Math.round(100*responding/available.length):0}% responding`,networkActions())+snapshotBar()+
+    silent:"No response",unknown:"Unknown",excluded:"Excluded",all:"All records"};
+  return heading("Full network",`${num(available.length)} records · ${available.length?Math.round(100*responding/available.length):0}% responding`,networkActions())+snapshotBar()+
     `<section class="panel hostMetrics">${counts.map(([label,value])=>`<div><small>${label}</small><b>${num(value)}</b></div>`).join("")}</section>
     ${pingWarning(inScope)}
     <div class="toolbar"><div class="search">${icon("search")}<input id="deviceSearch" type="search" aria-label="Search devices"
@@ -249,4 +249,5 @@ document.addEventListener("change",e=>{
 });
 document.addEventListener("click",e=>{
   if(e.target.closest("#openMap"))mapSubnet=deviceFilter.subnet;
+  if(e.target.closest("#openDevices"))deviceFilter={subnet:mapSubnet,status:"all",term:"",limit:100};
 });
