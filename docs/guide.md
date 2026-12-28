@@ -79,13 +79,14 @@ Completed scans from v0.5.0 onward produce compressed snapshots. They expire aft
 
 ## Tips & Notes
 
-Open **Tips & Notes** in the sidebar to search **Tips**, **Admin notes** and **Reviewed**. Filter by category or type of record.
+Open **Tips & Notes** in the sidebar. Use the [Detection Library](detections.md) to see all 328 checks, including ones that have never matched, and to switch them on or off.
 
-- **Tips** use saved responses, prior service availability and comparisons from enabled Pi-hole Sync servers. Each tip shows the observation and suggested next steps. **Mark reviewed** moves it out of the active list. Reopen it from **Reviewed** while the condition persists.
+- **Tips** shows independent findings for each record. Select the family under a tip to open its exact check. **Mark reviewed** moves only that finding to **Reviewed**. Reopen it there while the condition persists.
+- **Copy brief** opens a preview for sharing the observation and next steps. Including the record address or name is optional. Private notes stay out of the brief.
 - **Add note** lets you select a record or open the note icon beside it. Choose **Info**, **Issue** or **Improvement**, set a priority, and optionally add next steps and a reference link. A green note icon indicates a saved note.
 - A website note follows its exact endpoint and destination. A service matches on IP, service, transport and port. A DNS entry matches on name, type and value. A changed destination keeps the old note under **Previous record**. Disabling an integration hides its notes until enabled again.
 
-Notes are visible to anyone signed in to this dashboard. They stay in the local database and its backups. Website reports include note text only when you select **Notes**. Reviewing a tip never contacts an agent or applies changes to devices or DNS.
+Device notes follow the IP address. Confirm who holds a reassigned address before using an older note. Workspace notes apply to FrostScope itself. Notes are visible to anyone signed in to this dashboard. They stay in the local database and its backups. Website reports include note text only when you select **Notes**. Reviewing a tip never contacts an agent or applies changes to devices or DNS.
 
 ## Services
 

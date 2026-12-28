@@ -13,6 +13,7 @@ from .scope import DEFAULTS
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS web_facts(site INTEGER PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sites(
  id INTEGER PRIMARY KEY, ip TEXT NOT NULL, port INTEGER NOT NULL,
  url TEXT NOT NULL, title TEXT DEFAULT '', landing TEXT DEFAULT '', code INTEGER,
@@ -136,6 +137,7 @@ def clear_inventory(db):
     db.execute("DELETE FROM log_entries WHERE source='scanner'")
     for table in (
         "observations",
+        "web_facts",
         "service_observations",
         "extra_service_observations",
         "events",
@@ -306,6 +308,10 @@ def record(db, ip, port, hit, run, miss_limit, ts=None, imported=False):
         sid = old["id"]
     if hit:
         state = "historical" if imported else "online"
+        if not imported:
+            from .web_facts import save as save_facts
+
+            save_facts(db, sid, old, hit, stamp)
         if old:
             from .tri_action import website_change
 

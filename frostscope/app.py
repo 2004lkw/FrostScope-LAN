@@ -14,6 +14,7 @@ from werkzeug.exceptions import HTTPException
 from . import (
     VERSION,
     catalog,
+    detections,
     dns_records,
     network_history,
     pihole,
@@ -261,6 +262,16 @@ def create(directory_path=None, password=None, scheduler=False):
     def list_services():
         return jsonify(service_results())
 
+    @app.route("/api/detections", methods=["GET", "POST"])
+    def detection_library():
+        if request.method == "POST":
+            with store.open(True) as db:
+                revision = detections.configure(db, body())
+            return jsonify(revision=revision)
+        with store.open() as db:
+            db.execute("BEGIN")
+            return jsonify(tri_action.library(db, plugin))
+
     @app.get("/api/tri-action")
     def tri_list():
         with store.open() as db:
@@ -462,7 +473,9 @@ def create(directory_path=None, password=None, scheduler=False):
                 if db.execute(
                     "SELECT 1 FROM tri_notes WHERE target=?", (tri_action.key("web", old),)
                 ).fetchone():
-                    raise ValueError("Edit this note in Tips & Notes to keep its category and next steps.")
+                    raise ValueError(
+                        "Edit this note in Tips & Notes to keep its category and next steps."
+                    )
                 put(db, "tri_revision", get(db, "tri_revision", 0) + 1)
             for field, limit in (("label", 90), ("category", 40), ("notes", 1000)):
                 if field in data:

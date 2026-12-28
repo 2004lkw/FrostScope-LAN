@@ -27,7 +27,7 @@ function dashboard(storage = new Map(), compact = false) {
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
     fetch:()=>new Promise(()=>{}), setInterval(f){app.tick=f;}
   });
-  for (const file of ["network.js","devices.js","tri-action.js","app.js"]) {
+  for (const file of ["network.js","devices.js","library.js","tri-action.js","app.js"]) {
     vm.runInContext(readFileSync("frostscope/static/"+file,"utf8"), app, {filename:file});
   }
   app.updateSidebarLayout();
@@ -405,6 +405,42 @@ test("Tri-Action renders plain text and keeps reviewed tips separate from privat
   assert.doesNotMatch(app.triCard(row,"reviewed"),/onerror/);
   assert.match(app.triCard({...row,archived:true,site:null},"notes"),/Previous record/);
   assert.match(app.triEditor(row),/name="content"/);
+});
+
+test("each matched rule has its own review and a single shared private note",()=>{
+  const {app}=dashboard();
+  const tip={category:"Issue",priority:"High",title:"Busy",condition:"Recorded a server error.",steps:"Check the queue.",id:"http.503",reviewed:false};
+  const row={subject:"https://example.org/private",source:"web",name:"Internal",key:"web-key",note:{content:"secret"},
+    tips:[tip,{...tip,id:"wire.clock-skew",reviewed:true},{...tip,id:"wire.empty-html"}]};
+  assert.equal(app.triMatches([row],{tab:"notes",term:""}).length,1);
+  assert.equal(app.triMatches([row],{tab:"tips",term:""}).length,2);
+  assert.equal(app.triMatches([row],{tab:"reviewed",term:""})[0].tip.id,"wire.clock-skew");
+  const only=app.triMatches([row],{tab:"tips",term:"",rule:"http.503"});
+  assert.equal(only.length,1);
+  assert.match(app.triCard(only[0],"tips"),/web-key:http.503/);
+  assert.doesNotMatch(app.recommendationBrief(row,tip),/private|secret|Internal/);
+  assert.match(app.recommendationBrief(row,tip,true),/example.org\/private/);
+  assert.doesNotMatch(app.recommendationBrief({...row,source:"dns"},{...tip,evidence:"Internal resolver"}),/Internal/);
+});
+
+test("library distinguishes waiting, off, clear and reviewed rules and exports only filtered definitions",()=>{
+  const {app}=dashboard(),lib=app.libraryDefaults();
+  const base={title:'Check "alias"',family:"DNS",condition:"Example",steps:"Compare records",priority:"Medium",
+    category:"Issue",enabled:true,default:true,checked:2,open:0,reviewed:0,note:"Private",subject:"example.org"};
+  lib.rules=[{...base,id:"a"},{...base,id:"b",checked:0},{...base,id:"c",enabled:false,checked:0},
+    {...base,id:"d",reviewed:1},{...base,id:"e",open:2}];
+  for(const [state,ids] of Object.entries({off:"c",waiting:"b",clear:"a",open:"e",matched:"de",reviewed:"d",changed:"c"})){
+    assert.equal(app.libraryMatches({...lib,state}).map(r=>r.id).join(""),ids);
+  }
+  const found=app.libraryMatches({...lib,state:"reviewed",term:"alias compare"});
+  const csv=app.libraryCsv(found);
+  assert.equal(csv.trim().split("\r\n").length,2);
+  assert.match(csv,/Check ""alias""/);
+  assert.doesNotMatch(csv,/Private|example.org/);
+  const html=app.libraryRow(found[0],true);
+  assert.match(html,/role="switch"/);
+  assert.match(html,/aria-checked="true"/);
+  assert.match(html,/Compare records/);
 });
 
 test("one update action for FrostScope with warnings only for actual runtime problems",()=>{

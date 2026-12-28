@@ -5,7 +5,8 @@ import json
 import secrets
 from urllib.parse import urlsplit
 
-from . import catalog, services, store
+from . import catalog, detections, store
+from .detection_catalog import RULES
 
 CATEGORIES = ("Issue", "Improvement", "Info")
 PRIORITIES = ("High", "Medium", "Low")
@@ -20,6 +21,10 @@ def key(source, row):
         identity = [row[k] for k in ("id", "ip", "port", "url", "landing")]
     elif source == "service":
         identity = [row["ip"], row["kind"], row["port"], catalog.transport(row["kind"])]
+    elif source == "device":
+        identity = [row["ip"]]
+    elif source == "system":
+        identity = ["workspace"]
     else:
         identity = [row["name"], row["kind"], row["value"]]
     return source + "-" + digest(identity)
@@ -32,6 +37,10 @@ def subject(source, row):
         return (
             f"{catalog.label(row['kind'])} · {row['ip']}:{row['port']}/{catalog.transport(row['kind'])}"
         )
+    if source == "device":
+        return row["ip"]
+    if source == "system":
+        return "FrostScope workspace"
     return f"{row['name']} · {row['kind']} · {row['value']}"
 
 
@@ -124,7 +133,7 @@ def dns_tip(row, online):
     present = set(row["slots"]) & online.keys()
     if not present or row["held"]:
         return
-    other = [c for c in row["clashes"] if online.keys().intersection(c["slots"])]
+    other = [c for c in row["clashes"] if online.keys() & set(c["slots"])]
     if other:
         return finding(
             "Info",
@@ -209,7 +218,11 @@ def website_change(db, old, hit, state):
     """Release old reviews on recovery. Only restore notes from the exact destination."""
     moved = old["url"] != hit["url"] or old["landing"] != hit.get("landing", "")
     if (old["code"], old["landing_code"], old["state"]) != (hit["code"], hit.get("landing_code"), state):
-        db.execute("DELETE FROM tri_reviews WHERE target=?", (key("web", old),))
+        token = key("web", old)
+        db.execute(
+            "DELETE FROM tri_reviews WHERE target=? OR target GLOB ? OR target GLOB ? OR target GLOB ?",
+            (token, token + "/http.*", token + "/site.offline", token + "/redirect.*"),
+        )
     if not moved:
         return
     previous = key("web", old)
@@ -226,23 +239,133 @@ def read_note(record):
     return dict(json.loads(record["data"]), revision=record["revision"], updated=record["updated"])
 
 
-def sources(db, cfg, plugin, selected):
-    if selected in ("", "web"):
-        for site in store.directory(db):
-            yield "web", site, website_tip(site)
-    if selected in ("", "service") and cfg["services"]:
-        for service in services.results(db)["items"]:
-            yield "service", service, service_tip(service)
-    if selected in ("", "dns") and cfg["pihole"]:
-        view = plugin.view(db)
-        online = {n["slot"]: n for n in view["nodes"] if n["online"]}
-        for row in view["records"]:
-            yield "dns", row, dns_tip(row, online)
+def legacy_review(source, row):
+    # Match reviews written before each rule had a stable identifier.
+    if source == "web":
+        old = website_tip(row)
+        if not old:
+            return None
+        code = row["landing_code"] if row["landing"] else row["code"]
+        rule = "http." + str(code)
+        if old["title"] == "Website offline":
+            rule = "site.offline"
+        elif old["title"] == "Name this favorite":
+            rule = "site.favorite"
+        elif old["title"] == "Unverified redirect":
+            rule = "redirect.unverified"
+        elif rule not in RULES:
+            rule = "http.other-server"
+    elif source == "service":
+        old = service_tip(row)
+        rule = "service.closed"
+    elif source == "dns":
+        old = dns_tip(row, row["_online"])
+        rule = "dns.multiple" if old and old["title"] == "Multiple DNS values" else "dns.missing"
+    else:
+        return None
+    return (rule, old["token"]) if old else None
+
+
+def review_fact(rule, row, detail):
+    # Use durable evidence for an episode. The clock and the number of repeated misses can vary.
+    if rule.startswith("cert."):
+        return row["_facts"]["cert"]
+    if rule.startswith("http."):
+        return row["landing_code"] or row["code"]
+    if rule in (
+        "site.offline",
+        "site.never-back",
+        "service.closed",
+        "service.snmp-lost",
+        "service.unknown-run",
+    ):
+        return row["last"]
+    if rule.startswith("dns."):
+        return [
+            sorted(n["address"] for n in row["_online"].values()),
+            sorted(row["slots"]),
+            sorted((c["kind"], c["value"]) for c in row["clashes"]),
+        ]
+    if rule.startswith("ops."):
+        return row["_version"] if rule in ("ops.available", "ops.image", "ops.update") else row["_run"]
+    if rule.startswith("wifi."):
+        return sorted(d.get("mac", "") for d in row["unifi"]["devices"] if d["live"])
+    return detail if isinstance(detail, str) else None
+
+
+class Evaluation:
+    def __init__(self, db):
+        self.revision, self.enabled = detections.preferences(db)
+        self.reviewed = dict(db.execute("SELECT target,finding FROM tri_reviews"))
+        self.counts = {k: dict(checked=0, open=0, reviewed=0) for k in RULES}
+
+    def evaluate(self, source, row, groups):
+        tips = []
+        token = None
+        for group, results in groups.items():
+            for slug, detail in results.items():
+                identity = group + "." + slug
+                if not self.enabled[identity] or detail is None:
+                    continue
+                count = self.counts[identity]
+                count["checked"] += 1
+                if not detail:
+                    continue
+                token = token or key(source, row)
+                rule = RULES[identity]
+                proof = digest([token, identity, review_fact(identity, row, detail)])
+                reviewed = self.reviewed.get(token + "/" + identity) == proof
+                if token in self.reviewed and token + "/" + identity not in self.reviewed:
+                    reviewed = legacy_review(source, row) == (identity, self.reviewed[token])
+                count["reviewed" if reviewed else "open"] += 1
+                tip = {
+                    k: rule[k]
+                    for k in (
+                        "id",
+                        "title",
+                        "category",
+                        "priority",
+                        "steps",
+                        "link",
+                        "condition",
+                        "family",
+                    )
+                }
+                evidence = rule["condition"] + (" " + detail if isinstance(detail, str) else "")
+                tips.append(dict(tip, token=proof, reviewed=reviewed, evidence=evidence))
+        tips.sort(
+            key=lambda t: (
+                t["reviewed"],
+                PRIORITIES.index(t["priority"]),
+                CATEGORIES.index(t["category"]),
+            )
+        )
+        return tips
+
+
+def library(db, plugin):
+    evaluation = Evaluation(db)
+    for source, row, groups in detections.records(db, store.settings(db), plugin):
+        evaluation.evaluate(source, row, groups)
+    return dict(
+        revision=evaluation.revision,
+        rules=[
+            dict(rule, enabled=evaluation.enabled[k], **evaluation.counts[k])
+            for k, rule in RULES.items()
+        ],
+    )
 
 
 def entries(db, plugin, target=""):
     cfg = store.settings(db)
-    enabled = {"web": True, "service": cfg["services"], "dns": cfg["pihole"]}
+    evaluation = Evaluation(db)
+    enabled = {
+        "web": True,
+        "device": True,
+        "system": True,
+        "service": cfg["services"],
+        "dns": cfg["pihole"],
+    }
     selected = target.partition("-")[0]
     if target and not enabled.get(selected):
         raise ValueError("This type of record is unavailable.")
@@ -251,8 +374,9 @@ def entries(db, plugin, target=""):
         for r in db.execute("SELECT * FROM tri_notes")
         if enabled.get(r["source"]) and (not target or target == r["target"])
     }
-    reviewed = dict(db.execute("SELECT target,finding FROM tri_reviews"))
-    for source, row, tip in sources(db, cfg, plugin, selected):
+    for source, row, groups in detections.records(db, cfg, plugin, selected):
+        tips = evaluation.evaluate(source, row, groups)
+        tip = tips[0] if tips else None
         if not target and not tip and not notes and not row.get("notes"):
             continue
         token = key(source, row)
@@ -262,14 +386,13 @@ def entries(db, plugin, target=""):
         note = read_note(record) if record else legacy(row["notes"]) if row.get("notes") else None
         if not (tip or note or target):
             continue
-        if tip:
-            tip["reviewed"] = reviewed.get(token) == tip["token"]
         yield dict(
             key=token,
             source=source,
             subject=subject(source, row),
             note=note,
             tip=tip,
+            tips=tips,
             site=row.get("id") if source == "web" else None,
             kind=row.get("kind") if source == "service" else None,
             archived=False,
@@ -305,7 +428,7 @@ def choices(db, plugin):
             subject=subject(source, row),
             name=row.get("label") or row.get("title") or row.get("hostname") or "",
         )
-        for source, row, _ in sources(db, store.settings(db), plugin, "")
+        for source, row, _ in detections.records(db, store.settings(db), plugin, picker=True)
     ]
 
 
@@ -313,7 +436,7 @@ def update(db, plugin, target, data):
     item = lookup(db, plugin, target)
     action = data.get("action")
     if action == "review":
-        tip = item["tip"]
+        tip = next((t for t in item.get("tips", ()) if t["token"] == data.get("token")), None)
         if (
             not tip
             or tip["token"] != data.get("token")
@@ -321,12 +444,14 @@ def update(db, plugin, target, data):
             or data["reviewed"] == tip["reviewed"]
         ):
             raise ValueError("This recommendation has changed. Refresh Tips & Notes.")
+        reference = target + "/" + tip["id"]
         if data["reviewed"]:
             db.execute(
-                "INSERT OR REPLACE INTO tri_reviews VALUES (?,?,?)", (target, tip["token"], store.now())
+                "INSERT OR REPLACE INTO tri_reviews VALUES (?,?,?)",
+                (reference, tip["token"], store.now()),
             )
         else:
-            db.execute("DELETE FROM tri_reviews WHERE target=?", (target,))
+            db.execute("DELETE FROM tri_reviews WHERE target IN (?,?)", (reference, target))
         store.put(db, "tri_revision", store.get(db, "tri_revision", 0) + 1)
         return
     if action not in ("save", "delete") or (action == "delete" and not item["note"]):

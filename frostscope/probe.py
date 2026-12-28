@@ -5,11 +5,12 @@ import html
 import re
 import ssl
 import time
+from contextlib import suppress
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment, NavigableString
 
-from . import scope
+from . import scope, web_facts
 
 SECURE = {443, 4443, 5001, 7443, 8006, 8043, 8443, 8444, 8843, 9443, 10443}
 TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -71,12 +72,15 @@ def miniature(soup):
     return doc if len(doc) <= 16000 else ""
 
 
-def read_page(body, mime, preview):
+def read_page(body, mime, preview, facts=None):
     if "html" not in mime.lower() and b"<html" not in body[:1500].lower():
         return "", "", False
     soup = BeautifulSoup(body.decode("utf-8", "replace"), "html.parser")
     title = " ".join(soup.title.get_text(" ", strip=True).split())[:140] if soup.title else ""
     admin = bool("pi-hole" in title.lower() and soup.find("a", href="/admin/"))
+    if facts is not None and soup.html and re.search(rb"</html\s*>\s*$", body, re.I):
+        with suppress(Exception):
+            facts["page"] = web_facts.positive(web_facts.markup(soup))
     return title, miniature(soup) if preview else "", admin
 
 
@@ -92,8 +96,14 @@ async def request(ip, port, scheme, path, cfg):
         # The port itself did not answer. Switching web protocols cannot help.
         raise ConnectionRefusedError from None
     try:
+        facts = {}
         if scheme == "https":
             await writer.start_tls(TLS, server_hostname=ip, ssl_handshake_timeout=3)
+            # Collect only the date window, before a short-lived peer can close.
+            with suppress(Exception):
+                facts["cert"] = web_facts.window(
+                    writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
+                )
         base = origin(ip, port, scheme)
         host = base.split("://")[1]
         writer.write(
@@ -138,8 +148,18 @@ async def request(ip, port, scheme, path, cfg):
             and any(x in body.lower() for x in (b"https port", b"requires tls", b"plain http request"))
         ):
             raise ValueError("Requires TLS")
+        # Diagnostics cannot invalidate a working HTTP response. Keep flags and dates only.
+        with suppress(Exception):
+            facts.update(web_facts.delivery(lines, code, body, reader.at_eof(), time.time(), cfg))
         try:
-            title, doc, admin = read_page(body, mime, cfg["previews"])
+            title, doc, admin = read_page(
+                body,
+                mime,
+                cfg["previews"],
+                facts
+                if code == 200 and len(body) < 32768 and "short-body" not in facts.get("wire", ())
+                else None,
+            )
         except Exception:
             title, doc, admin = "", "", False
         follow = ""
@@ -149,7 +169,7 @@ async def request(ip, port, scheme, path, cfg):
             title, doc = "", ""
         elif admin and path == "/":
             follow = "/admin/"
-        return dict(url=base + path, code=code, mime=mime, title=title, preview=doc), follow
+        return dict(url=base + path, code=code, mime=mime, title=title, preview=doc, facts=facts), follow
     finally:
         writer.close()
 
@@ -201,15 +221,18 @@ def destination(current, location, ip, port, cfg):
 
 async def resolve(hit, follow, ip, port, cfg):
     current = hit["url"]
+    facts = hit.setdefault("facts", {})
     seen = {current}
     async with asyncio.timeout(7):
-        for _ in range(5):
+        for step in range(1, 6):
             target = destination(current, follow, ip, port, cfg)
             if not target:
+                facts["stop"] = web_facts.redirect_reason(current, follow)
                 return
             new_port, scheme, path = target
             current = origin(ip, new_port, scheme) + path
             if current in seen:
+                facts["stop"] = "cycle"
                 return
             seen.add(current)
             page, follow = await request(ip, new_port, scheme, path, cfg)
@@ -222,8 +245,13 @@ async def resolve(hit, follow, ip, port, cfg):
                     landing=current,
                     landing_code=page["code"],
                     landing_mime=page["mime"],
+                    facts=dict(page.get("facts", {}), hops=step),
                 )
+            elif page["code"] >= 400:
+                facts["stop"] = "landing-error"
+                facts["status"] = page["code"]
             return
+        facts["stop"] = "limit"
 
 
 async def check(ip, port, cfg, prefer=None):
@@ -241,8 +269,12 @@ async def check(ip, port, cfg, prefer=None):
         if follow:
             try:
                 await resolve(hit, follow, ip, port, cfg)
+            except TimeoutError:
+                hit.setdefault("facts", {})["stop"] = "timeout"
             except HTTP_ERRORS:
-                pass
+                hit.setdefault("facts", {})["stop"] = "error"
+        elif hit["code"] in REDIRECTS:
+            hit.setdefault("facts", {})["stop"] = "empty"
         hit["latency"] = round((time.monotonic() - start) * 1000)
         return hit
     return None

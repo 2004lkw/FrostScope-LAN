@@ -24,7 +24,7 @@ Keep the HTTP dashboard on a trusted LAN or VPN. For [Docker Compose](docs/insta
 
 *All screenshots use sample data.*
 
-[Tips & Notes](docs/guide.md#tri-action) brings recommendations and admin notes together for websites, services and DNS records.
+[Tips & Notes](docs/guide.md#tri-action) groups recommendations and admin notes. Browse all 328 checks and choose which to use in the [Detection Library](docs/detections.md).
 
 ## Optional add-ons
 

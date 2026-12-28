@@ -809,7 +809,7 @@ setInterval(async()=>{
     const resultsChanged=inventoryChanged&&["home","sites","devices","network","history","activity","runs","services"].includes(page);
     const dnsChanged=page==="dns"&&(!db.settings.pihole||insightsChanged||old.active&&!db.active||old.runs[0]?.id!==db.runs[0]?.id||old.pluginBusy||db.pluginBusy||$("#dnsServers")?.ariaBusy==="true");
     const refreshInsights=page==="unifi"&&(insightsChanged||namesChanged||db.unifiBusy||old.unifiBusy||insightsUI.info?.busy);
-    const triChanged=page==="tri-action"&&(old.triRevision!==db.triRevision||old.active&&!db.active||
+    const triChanged=page==="tri-action"&&(old.triRevision!==db.triRevision||old.active&&!db.active||insightsChanged||namesChanged||
       old.settings.services!==db.settings.services||old.settings.pihole!==db.settings.pihole||old.pluginBusy&&!db.pluginBusy||
       db.runs[0]?.id!==old.runs[0]?.id);
     if(resultsChanged||dnsChanged||refreshInsights||triChanged)deferredPage=true;

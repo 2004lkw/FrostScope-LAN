@@ -65,15 +65,15 @@ With **Automatic during scans**, FrostScope saves screenshots of eligible pages 
 
 **New installations** can use [compose-browser.yaml](../compose-browser.yaml). To add screenshots to an existing dashboard, [back up the volume](maintenance.md#backups), update the dashboard, then copy the `frostscope-browser` service, the dashboard’s dependency and `frostscope-browser:/run/frostscope:ro` mount, and the browser volume declaration. Redeploy when idle.
 
-**Offline Docker hosts** can use [portainer-browser.yaml](../portainer-browser.yaml) and the [release archives](https://github.com/2004lkw/FrostScope-LAN/releases/tag/v0.11.1) for their architecture. An existing installation only needs the new `FrostScope-browser-ARCH.tar.gz` container image imported before step 3. Keep `pull_policy: never` for offline use.
+**Offline Docker hosts** can use [portainer-browser.yaml](../portainer-browser.yaml) and the [release archives](https://github.com/2004lkw/FrostScope-LAN/releases/tag/v0.12.0) for their architecture. An existing installation only needs the new `FrostScope-browser-ARCH.tar.gz` container image imported before step 3. Keep `pull_policy: never` for offline use.
 
 ### Load the screenshot service from GitHub
 
 If the host can pull from the GitHub registry, use `pull_policy: missing` and the image tag in step 2. Otherwise, run the following on the Docker host with Python 3.9+ and OpenSSL 3 or the Python `cryptography` package.
 
 ```sh
-curl -fsSL https://github.com/2004lkw/FrostScope-LAN/releases/download/v0.11.1/frostscope_images.py -o frostscope_images.py
-python3 frostscope_images.py 0.11.1 --apply
+curl -fsSL https://github.com/2004lkw/FrostScope-LAN/releases/download/v0.12.0/frostscope_images.py -o frostscope_images.py
+python3 frostscope_images.py 0.12.0 --apply
 ```
 
 The [image loader](../tools/frostscope_images.py) detects AMD64 or ARM64, verifies the signed release manifest, checks the download, and loads the screenshot image directly into Docker. Continue with step 2 above to activate it. It never restarts containers or edits the stack.
