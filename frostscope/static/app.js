@@ -30,6 +30,7 @@ const paths={
  panelLeft:"M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16m7-11-3 3 3 3",
  panelRight:"M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16m5-11 3 3-3 3",
  expand:"M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",
+ sortBoth:"m7 9 5-5 5 5M7 15l5 5 5-5",sortUp:"M12 20V4m-6 6 6-6 6 6",sortDown:"M12 4v16m-6-6 6 6 6-6",
  shrink:"M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5",
  grid:"M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
  check:"M4 12l5 5L20 6",back:"M19 12H5m6-6-6 6 6 6",sync:"M20 11a8 8 0 0 0-14-5L3 9M3 4v5h5M4 13a8 8 0 0 0 14 5l3-3M21 20v-5h-5"
@@ -511,7 +512,7 @@ for(const type of ["touchstart","touchend","touchcancel"]){
 document.addEventListener("scroll",noteMotion,{capture:true,passive:true});
 function livePaused(){
   return touching||Date.now()<movingUntil||menuOpen()||$("#modal").open||asking||dragged||$("#page .nameEditor")||
-    document.activeElement.closest?.(".toolbar, .mapToolbar :focus-visible")||!$("#tip").hidden;
+    document.activeElement.closest?.(".toolbar, .mapToolbar :focus-visible, #deviceSort, .deviceSortButton:focus-visible")||!$("#tip").hidden;
 }
 
 // Capture immediately before updating the DOM, after any slow API requests.

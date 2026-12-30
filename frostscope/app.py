@@ -642,8 +642,9 @@ def create(directory_path=None, password=None, scheduler=False):
                     addresses = data["addresses"]
                     if not isinstance(addresses, list) or not all(isinstance(a, str) for a in addresses):
                         raise ValueError("Select network addresses.")
-                    selected_ips = set(addresses)
-                    hosts = [h for h in hosts if h["ip"] in selected_ips]
+                    # Keep the sorted view's order while exporting each known IP only once.
+                    by_ip = {host["ip"]: host for host in hosts}
+                    hosts = [by_ip[ip] for ip in dict.fromkeys(addresses) if ip in by_ip]
                 return transfer.network_file(
                     hosts, fmt, columns, data.get("subnet"), snapshot, settings(db)["unifi"]
                 )

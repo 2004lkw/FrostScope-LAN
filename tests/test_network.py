@@ -36,6 +36,22 @@ class MapTests(unittest.TestCase):
     def network(self):
         return {x["ip"]: x for x in self.client.get("/api/network").json}
 
+    def test_current_view_export_preserves_sort_order_and_filters_unknown_duplicates(self):
+        first, second, third = "192.168.51.5", "192.168.50.252", "192.168.51.1"
+        request = dict(
+            report="network",
+            addresses=[first, second, first, "192.0.2.9", third],
+            columns=["IP address"],
+        )
+        csv_file = self.post("export", **request).data.decode("utf-8-sig")
+        self.assertEqual(
+            list(csv.reader(io.StringIO(csv_file))), [["IP address"], [first], [second], [third]]
+        )
+        html = self.post("export", format="html", **request).data.decode()
+        self.assertLess(html.index(first), html.index(second))
+        self.assertLess(html.index(second), html.index(third))
+        self.assertNotIn("192.0.2.9", html)
+
     def test_inventory_import_is_atomic_and_separate_from_labels_and_checks(self):
         self.post("settings", map_networks="172.20.0.0/16")
         path = "/api/network/imports"

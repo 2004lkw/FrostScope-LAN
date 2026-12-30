@@ -1,4 +1,12 @@
-# FrostScope v0.12.1
+# FrostScope v0.12.2
+
+**Full Network** now sorts every column. Select a heading to sort and select it again to reverse the order. On smaller screens, use **Sort by** and the arrow beside it.
+
+- Sort all matching addresses together, including those beyond the first 100. Missing values stay at the bottom. The browser remembers your choice for live devices and saved views.
+- **Last seen** starts with the most recent device. **Signal** starts with the strongest reading. When an IP has multiple entries in a column, the first available value sets the order and the entries stay together.
+- **Export → Current view** keeps the selected order in CSV and HTML.
+
+## Website previews
 
 Hover over a website port in **Full Network** or in a device's details to see its saved screenshot. Select the image to enlarge it.
 

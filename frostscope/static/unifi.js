@@ -14,10 +14,16 @@ function insightText(h){
 function unifiNames(h){
   return h.unifi?.dns.map(r=>`<small title="${esc(r.location+" · "+r.site)}">${esc(r.name)} · UniFi${r.fresh?"":" (cached)"}</small>`).join("")||"";
 }
-function wifiReading(d){
+function wifiValues(d){
   if(!d?.live||d.kind!=="Wireless")return null;
   const {dbm,bars,band}=d.wifi||{};
   const measured=Number.isInteger(dbm)&&Number.isInteger(bars)&&bars>=1&&bars<=5;
+  return {dbm,bars,band,measured};
+}
+function wifiReading(d){
+  const values=wifiValues(d);
+  if(!values)return null;
+  const {dbm,bars,band,measured}=values;
   const strength=measured?`${bars} of 5 bars · ${dbm} dBm`:"Signal unavailable";
   const title=esc([band||"Band unavailable",strength,date(d.last)].join(" · "));
   const meter=measured?`<span class="wifiLevel level${bars}" role="img" aria-label="${esc(strength)}">
@@ -75,8 +81,11 @@ function visibleClients(h){
   const active=devices.filter(d=>d.live);
   return active.length?active:devices.slice(0,1);
 }
+function clientColumns(label){
+  return {client:label,mac:"MAC address",signal:"Signal",band:"Band"};
+}
 function clientHeaders(label){
-  return [label,"MAC address","Signal","Band"].map(text=>`<th scope="col" class="clientHeading">${esc(text)}</th>`).join("");
+  return Object.values(clientColumns(label)).map(text=>`<th scope="col" class="clientHeading">${esc(text)}</th>`).join("");
 }
 function clientCells(h,d,first){
   const dns=h.unifi?.dns[0];
