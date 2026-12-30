@@ -1,3 +1,5 @@
+import {inflateSync} from "node:zlib";
+
 // Each navigation resets the settling period. A redirect or a slow splash
 // screen must never win a race with the destination's first paint.
 async function settledScreenshot(page,nav,pending,deadline){
@@ -31,7 +33,8 @@ async function settledScreenshot(page,nav,pending,deadline){
         if(!login&&/^(?:redirecting|loading|please wait|initializing|starting|connecting|checking your browser)\b.{0,100}$/i.test(text))return null;
         if(!controls.length&&!text&&!media.some(m=>m.tagName!=="IMG"||m.naturalWidth))return null;
         if(media.some(m=>m.tagName==="IMG"&&!m.complete))return null;
-        return {login,layout:[text.length,controls.length,media.length,document.body.scrollHeight,document.body.childElementCount]};
+        const interactive=login||controls.length>0||Array.from(document.querySelectorAll("a[href]")).some(visible);
+        return {login,interactive,layout:[text.length,controls.length,media.length,document.body.scrollHeight,document.body.childElementCount]};
       });
     }catch(e){
       // A full-page navigation destroys the old execution context.
@@ -39,7 +42,9 @@ async function settledScreenshot(page,nav,pending,deadline){
       signature=null;
       continue;
     }
-    if(!state||generation!==nav.generation||nav.loading||pending.size){signature=null;continue}
+    if(!state||generation!==nav.generation||nav.loading||pending.size||(nav.loginShell&&!state.interactive)){
+      signature=null;continue;
+    }
     const current=[generation,...state.layout].join("/");
     if(current!==signature){signature=current;stableSince=Date.now()}
     if(Date.now()-nav.committed<(state.login?1800:3300)||Date.now()-stableSince<900||
@@ -121,21 +126,29 @@ export async function capture(chromium,client,url,pending,navigation){
         const id=++serial;
         const reply=await new Promise(resolve=>{
           pending.set(id,resolve);
-          client.write(JSON.stringify({id,get:target.href,kind,navigation})+"\n");
+          client.write(JSON.stringify({id,get:target.href,kind,navigation,deflate:true})+"\n");
         });
         if(!writable())return;
         if(!reply)return deny();
-        nav.activity=Date.now();
+        // A denied background poll cannot keep an otherwise settled login busy.
+        // The broker can relay a real anonymous status without user data or cookies.
+        if(reply.statusOnly===true&&["xhr","fetch"].includes(kind)&&[204,401,403,404].includes(reply.status)){
+          await session.send("Fetch.fulfillRequest",{requestId,responseCode:reply.status,responseHeaders:[]});
+          return;
+        }
         if(doc&&navigation&&reply.redirect){
           await session.send("Fetch.fulfillRequest",{requestId,responseCode:reply.status,
             responseHeaders:[{name:"Location",value:reply.redirect}],body:""});
           return;
         }
         if(!reply.data)return deny();
-        if(doc)nav.origin=target.origin;
+        const body=reply.deflated?
+          inflateSync(Buffer.from(reply.data,"base64"),{maxOutputLength:16*1024*1024}).toString("base64"):reply.data;
+        nav.activity=Date.now();
+        if(doc){nav.origin=target.origin;nav.loginShell=reply.loginShell===true}
         const status=doc&&[400,404].includes(reply.status)?reply.status:200;
         await session.send("Fetch.fulfillRequest",{requestId,responseCode:status,
-          responseHeaders:[{name:"Content-Type",value:reply.mime}],body:reply.data});
+          responseHeaders:[{name:"Content-Type",value:reply.mime}],body});
       }catch{await deny()}
     });
     await session.send("Fetch.enable",{patterns:[{urlPattern:"*"}]});

@@ -250,6 +250,10 @@ test("website previews use browser captures and refresh without file controls",a
   assert.match(app.previewSettings(settings),/12 screenshots saved/);
   assert.doesNotMatch(app.previewSettings(settings),/Update service|first view/);
   assert.match(first,/Capture screenshot/);
+  const failed={...photo,captured:null,error:"A script <redirected>"};
+  assert.match(app.picture(site,failed),/A script &lt;redirected&gt;/);
+  assert.doesNotMatch(app.picture(site,failed,true),/redirected/);
+  assert.match(app.picture(site,{...photo,error:failed.error}),/Last successful capture/);
   const pending=app.picture(site,{...photo,captured:null,busy:true,error:"Try again shortly."},true);
   const refreshing=app.picture(site,{...photo,busy:true,error:"Try again shortly."},true);
   assert.match(unavailable,/current or next scan completes/);

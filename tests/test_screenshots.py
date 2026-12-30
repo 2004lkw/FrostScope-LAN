@@ -1,3 +1,4 @@
+import base64
 import gzip
 import io
 import json
@@ -18,6 +19,133 @@ IMAGE = "/api/sites/1/screenshot"
 
 
 class NavigationTests(unittest.TestCase):
+    def test_portainer_reads_follow_the_actual_document_and_base_path(self):
+        html = b'<title>Portainer</title><body ng-app="portainer">'
+        base = "https://" + IP + ":9443/console/"
+        allowed = screenshots.login_resources(base + "index.html", html)
+        self.assertFalse(screenshots.login_resources(URL, b"<title>Portainer</title>"))
+        self.assertFalse(screenshots.login_resources(URL, b'<body ng-app="portainer">'))
+        for path in ("api/settings/public", "api/status", "api/system/status"):
+            self.assertEqual(screenshots.startup_kind(allowed, base + path, "xhr"), "public-json")
+        self.assertEqual(
+            screenshots.startup_kind(allowed, base + "api/users/admin/check", "fetch"),
+            "setup-status",
+        )
+        for candidate in (
+            URL + "api/status",
+            base.replace("9443", "9444") + "api/status",
+            base.replace(IP, "example.invalid") + "api/status",
+            base + "api/status?lang=en",
+            base + "api/settings",
+            base + "api/users",
+            base + "api/status/other",
+        ):
+            self.assertIsNone(screenshots.startup_kind(allowed, candidate, "fetch"))
+        self.assertIsNone(screenshots.startup_kind(allowed, base + "api/status", "script"))
+
+    def test_anonymous_status_never_reads_response_body_or_forwards_headers(self):
+        with patch.object(screenshots.http.client, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            for kind, accepted in [("setup-status", (204, 404)), ("signed-out-status", (401, 403))]:
+                for status in [200, 204, 301, 401, 403, 404, 500]:
+                    response.status = status
+                    result = screenshots.fetch(URL, kind, 1)
+                    self.assertEqual(result, ("", b"", status) if status in accepted else None)
+            response.read.assert_not_called()
+            response.getheader.assert_not_called()
+            for request in connection.return_value.request.call_args_list:
+                self.assertEqual(request.args[0], "GET")
+                self.assertEqual(
+                    set(request.kwargs["headers"]),
+                    {"User-Agent", "Accept", "Accept-Encoding", "Connection"},
+                )
+            response.status = 302
+            with self.assertRaises(screenshots.ScriptRedirect):
+                screenshots.fetch(URL + "app.js", "script", 1)
+
+    def test_startup_response_requires_a_small_json_object(self):
+        with patch.object(screenshots.http.client, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.getheader.side_effect = {"Content-Type": "application/json; charset=utf-8"}.get
+            response.read.return_value = b'{"ok":true}'
+            self.assertEqual(screenshots.fetch(URL, "public-json", 1)[1], b'{"ok":true}')
+            response.read.assert_called_once_with(screenshots.MAX_STARTUP + 1)
+            for data in (b"invalid", b"[{}]", b"{}" + b" " * screenshots.MAX_STARTUP):
+                response.read.return_value = data
+                self.assertIsNone(screenshots.fetch(URL, "public-json", 1))
+            response.getheader.side_effect = {"Content-Type": "text/plain"}.get
+            response.read.return_value = b"{}"
+            self.assertIsNone(screenshots.fetch(URL, "public-json", 1))
+
+    def test_console_branding_requires_signed_out_status_and_resets_on_navigation(self):
+        messages = [
+            ("document", ""),
+            ("fetch", "api/system"),
+            ("fetch", "api/users/self"),
+            ("xhr", "api/users/self?_=12345678"),
+            ("xhr", "api/users/self?other=12345678"),
+            ("xhr", "api/system"),
+            ("document", "next"),
+            ("xhr", "api/users/self"),
+            ("xhr", "api/system"),
+        ]
+        requests = [dict(id=i, get=URL + path, kind=kind) for i, (kind, path) in enumerate(messages)]
+        stream = io.BytesIO(
+            b"".join(json.dumps(m).encode() + b"\n" for m in requests) + b'{"error":"empty"}\n'
+        )
+        with (
+            patch.object(screenshots.socket, "AF_UNIX", 1, create=True),
+            patch.object(screenshots.socket, "socket") as sock,
+            patch.object(
+                screenshots,
+                "fetch",
+                side_effect=[
+                    ("text/html", b'<title>UniFi OS</title><script src="/assets/ui.js"></script>', 200),
+                    ("", b"", 401),
+                    ("application/json", b"{}", 200),
+                    ("text/html", b"<body>Other page</body>", 200),
+                ],
+            ) as fetch,
+        ):
+            client = sock.return_value.__enter__.return_value
+            client.makefile.return_value = stream
+            with self.assertRaisesRegex(screenshots.CaptureError, "device API"):
+                screenshots.render(URL, lambda: True, cfg=scope.DEFAULTS)
+        self.assertEqual(
+            [call.args[:2] for call in fetch.call_args_list],
+            [
+                (URL, "document"),
+                (URL + "api/users/self", "signed-out-status"),
+                (URL + "api/system", "public-json"),
+                (URL + "next", "document"),
+            ],
+        )
+        replies = [json.loads(c.args[0]) for c in client.sendall.call_args_list[1:]]
+        self.assertTrue(replies[0]["loginShell"])
+        for i in (1, 4, 7, 8):
+            self.assertEqual(replies[i], {"id": i})
+        for i in (2, 3):
+            self.assertEqual(replies[i], {"id": i, "statusOnly": True, "status": 401})
+
+    def test_large_static_scripts_use_negotiated_bounded_compression(self):
+        data = b"z" * (screenshots.MAX_WIRE + 1)
+        self.assertEqual(screenshots.asset_reply("text/javascript", data, 200, False), {})
+        reply = screenshots.asset_reply("text/javascript", data, 200, True)
+        self.assertTrue(reply["deflated"])
+        self.assertLess(len(json.dumps(reply)), 12 * screenshots.MIB)
+        self.assertEqual(zlib.decompress(base64.b64decode(reply["data"])), data)
+        self.assertEqual(screenshots.asset_reply("text/javascript", data * 2, 200, True), {})
+        for name in ("webpack/fs/a:b.js", "shell.js?h=ab+cdefg/hij12345678=="):
+            self.assertTrue(screenshots.resource(URL, URL + name, "script"), name)
+        for name in (
+            "webpack/fs/a:reset.js",
+            "webpack/fs/a:b.js?action=1",
+            "fs/a:b.js",
+            "shell.js?h=abc/../",
+        ):
+            self.assertFalse(screenshots.resource(URL, URL + name, "script"), name)
+
     def test_blank_dynamic_login_records_only_the_blocked_request_class(self):
         messages = [
             {"get": URL, "id": 1, "kind": "document"},
@@ -222,6 +350,31 @@ class BrowserTests(unittest.TestCase):
         self.drain(0)
         with self.images.store.open(True) as db:
             db.execute("UPDATE sites SET checked=? WHERE id=1", (store.now(),))
+        self.drain(1)
+        self.assertEqual(self.c.get(IMAGE).data, b"recovered")
+
+    def test_missing_capture_retries_once_on_a_new_renderer_after_cooldown(self):
+        self.images.navigation = True
+        self.images.revision = "first"
+        self.images.started -= 600
+        self.render.side_effect = [TimeoutError, TimeoutError, b"recovered"]
+        self.drain(1)
+        self.images.revision = "second"
+        self.drain(0)
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE screenshots SET attempt=attempt-200")
+            db.execute("UPDATE sites SET checked=checked-300")
+        self.drain(1)
+        with self.images.store.open(True) as db:
+            db.execute("UPDATE screenshots SET attempt=attempt-200")
+            self.assertEqual(db.execute("SELECT renderer FROM screenshots").fetchone()[0], "second")
+        self.drain(0)
+        self.images.revision = "third"
+        with self.images.store.open(True) as db:
+            store.put(db, "settings", dict(scheduled=False, screenshot_mode="manual"))
+        self.drain(0)
+        with self.images.store.open(True) as db:
+            store.put(db, "settings", dict(scheduled=False))
         self.drain(1)
         self.assertEqual(self.c.get(IMAGE).data, b"recovered")
 

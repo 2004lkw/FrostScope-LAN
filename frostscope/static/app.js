@@ -112,6 +112,7 @@ async function api(path,data,file=false){
   return file?r.blob():r.json();
 }
 function showDialog(title,contents){
+  if($("#tip")?.parentElement===$("#modal"))hidePreview();
   let d=$("#modal");d.innerHTML=`<div class="section"><h2>${esc(title)}</h2>${btn("close","Close","close","only quiet")}</div>${contents}<p class="error" id="modalError" role="alert"></p>`;
   d.showModal();
 }

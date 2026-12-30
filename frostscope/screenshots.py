@@ -22,12 +22,16 @@ from .store import app_log, get, now, settings
 SOCKET = Path("/run/frostscope/browser.sock")
 MIB = 1024 * 1024
 MAX_FILE = 3 * MIB
-MAX_ASSET = 8 * MIB
+MAX_WIRE = 8 * MIB
+MAX_ASSET = 16 * MIB
+MAX_PAGE = 32 * MIB
+MAX_STARTUP = 64 * 1024
 PNG = b"\x89PNG\r\n\x1a\n"
 ASSET = re.compile(
     r"/[a-zA-Z0-9/@_~.,+-]+\.(?:css|js|mjs|svg|png|jpg|jpeg|gif|ico|webp|avif|woff2?|ttf|otf|json|wasm)$",
     re.I,
 )
+WEBPACK = re.compile(r"/webpack/[\w.-]+/[\w.-]+:[\w.-]+\.(?:js|css)", re.ASCII)
 UNSAFE = re.compile(
     r"(?:^|[/_.-])(?:delete|remove|reset|reboot|shutdown|logout|restart|erase|update|apply|toggle|disable|enable|password|credentials|token|backup|secret|api|admin-api)(?:[/_.-]|$)",
     re.I,
@@ -39,6 +43,9 @@ ERROR_PAGES = (400, 404)
 BLOCKED = "The page tried to leave the permitted preview scope. Open the site directly."
 LOOP = "The page kept redirecting. No new screenshot was saved."
 API_BLOCKED = "The page stayed blank or loading. It requested device API data that previews block."
+SCRIPT_REDIRECT = (
+    "The page stayed blank. The server redirected a required script instead of returning JavaScript."
+)
 
 
 class CaptureError(ValueError):
@@ -47,6 +54,10 @@ class CaptureError(ValueError):
 
 class BrowserBusy(CaptureError):
     """The last Chromium instance may still be shutting down."""
+
+
+class ScriptRedirect(ValueError):
+    """Remember a failed script only if the document stays empty."""
 
 
 class Redirect(NamedTuple):
@@ -256,14 +267,54 @@ def resource(root, url, kind):
     return (
         url.scheme == base.scheme
         and url.netloc == base.netloc
-        and ASSET.fullmatch(url.path) is not None
-        and not UNSAFE.search(path)
+        and (
+            ASSET.fullmatch(url.path) is not None
+            or (
+                kind in ("script", "stylesheet")
+                and not url.query
+                and WEBPACK.fullmatch(url.path) is not None
+            )
+        )
+        and not UNSAFE.search(path.replace(":", "/"))
         and not url.path.startswith("//")
         and ".." not in url.path
         and "//" not in url.path
-        and re.fullmatch(r"[\w=.,+&-]{0,256}", url.query, re.ASCII) is not None
+        and (
+            re.fullmatch(r"[\w=.,+&-]{0,256}", url.query, re.ASCII) is not None
+            or (
+                kind in ("script", "stylesheet", "font", "image")
+                and re.fullmatch(r"h=[a-zA-Z0-9+/]{20,88}={0,2}", url.query) is not None
+            )
+        )
         and not re.search(r"(?i)token|key=|pass|secret|auth|session|action", url.query)
     )
+
+
+def login_resources(document, body):
+    """Identify the loaded UI, never the port. Each navigation replaces these permissions."""
+    html = body[:65536].lower()
+    base = urlsplit(document)
+    origin = base.scheme + "://" + base.netloc
+    if re.search(rb"<title\b[^>]*>\s*portainer(?:\s+[^<]*)?</title>", html) and (
+        re.search(rb"""\bng-app\s*=\s*["']portainer["']""", html) or b"portainer.io" in html
+    ):
+        prefix = urljoin(document, "./")
+        return {
+            prefix + "api/settings/public": "public-json",
+            prefix + "api/status": "public-json",
+            prefix + "api/system/status": "public-json",
+            prefix + "api/users/admin/check": "setup-status",
+        }
+    if re.search(rb"<title\b[^>]*>\s*unifi os\b[^<]*</title>", html) and b"/assets/" in html:
+        return {origin + "/api/users/self": "signed-out-status"}
+    return {}
+
+
+def startup_kind(resources, target, kind):
+    """Only browser-initiated reads of exact URLs on this document's origin."""
+    if kind not in ("xhr", "fetch") or not isinstance(target, str):
+        return None
+    return resources.get(target)
 
 
 def fetch(url, kind, timeout, auto_trust=False, expected_error=None):
@@ -289,6 +340,14 @@ def fetch(url, kind, timeout, auto_trust=False, expected_error=None):
             },
         )
         res = conn.getresponse()
+        if kind == "script" and res.status in probe.REDIRECTS:
+            raise ScriptRedirect
+        # These login decisions need only a status. Never relay a user response,
+        # challenge, cookies, redirects, or a synthetic success to the page.
+        if kind == "setup-status":
+            return ("", b"", res.status) if res.status in (204, 404) else None
+        if kind == "signed-out-status":
+            return ("", b"", res.status) if res.status in (401, 403) else None
         if kind == "document":
             if res.status in probe.REDIRECTS:
                 return Redirect(res.status, res.getheader("Location", ""))
@@ -311,6 +370,10 @@ def fetch(url, kind, timeout, auto_trust=False, expected_error=None):
         if (kind == "document") != (mime in HTML):
             return None
         limit = MAX_ASSET if kind in ("script", "stylesheet") else MAX_FILE
+        if kind == "public-json":
+            if mime != "application/json":
+                return None
+            limit = MAX_STARTUP
         data = res.read(limit + 1)
         if not data or len(data) > limit:
             return None
@@ -322,6 +385,12 @@ def fetch(url, kind, timeout, auto_trust=False, expected_error=None):
                 return None
         elif encoding != "identity":
             return None
+        if kind == "public-json":
+            try:
+                if not isinstance(json.loads(data), dict):
+                    return None
+            except (ValueError, RecursionError):
+                return None
         if mime in ("application/x-javascript", "application/octet-stream"):
             if kind == "script" and u.path.lower().endswith((".js", ".mjs")):
                 mime = "application/javascript"
@@ -332,11 +401,26 @@ def fetch(url, kind, timeout, auto_trust=False, expected_error=None):
         conn.close()
 
 
+def asset_reply(mime, raw, status, compressed):
+    """Keep each encoded message below the existing helper's 12 MiB line limit."""
+    large = len(raw) > MAX_WIRE
+    if large:
+        if not compressed or len(raw) > MAX_ASSET:
+            return {}
+        raw = zlib.compress(raw, level=1)
+        if len(raw) > MAX_WIRE:
+            return {}
+    return dict(mime=mime, data=base64.b64encode(raw).decode(), status=status, deflated=large)
+
+
 def render(url, permitted, auto_trust=False, *, cfg):
-    """Broker approved pages and same-origin assets for one anonymous browser."""
+    """Broker approved pages and their resources for one anonymous browser."""
     end = time.monotonic() + 32
     total = 0
     blocked_api = False
+    script_redirect = False
+    resources = {}
+    startup_cache = {}
     nav = Navigation(url, cfg)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(2)
@@ -373,6 +457,8 @@ def render(url, permitted, auto_trust=False, *, cfg):
                         return png
                     break
                 if msg.get("error") == "empty":
+                    if script_redirect:
+                        raise CaptureError(SCRIPT_REDIRECT)
                     raise CaptureError(
                         API_BLOCKED if blocked_api else "The page stayed blank or loading."
                     )
@@ -387,23 +473,45 @@ def render(url, permitted, auto_trust=False, *, cfg):
                 document = kind == "document"
                 if document:
                     nav.document(target)
+                    resources.clear()
+                    startup_cache.clear()
+                    blocked_api = False
+                    script_redirect = False
+                # Some consoles repeat the same signed-out check with a jQuery
+                # timestamp. Reuse the actual answer from this page only.
+                if kind in ("xhr", "fetch") and isinstance(target, str):
+                    plain, _, stamp = target.partition("?")
+                    if (
+                        resources.get(plain) == "signed-out-status"
+                        and plain in startup_cache
+                        and re.fullmatch(r"_=[a-zA-Z0-9-]{6,24}", stamp, re.ASCII)
+                    ):
+                        target = plain
+                startup = startup_kind(resources, target, kind) if nav.expected is None else None
                 allowed = document or (
-                    nav.seen and nav.expected is None and resource(nav.current, target, kind)
+                    nav.seen
+                    and nav.expected is None
+                    and (startup or resource(nav.current, target, kind))
                 )
                 if not allowed and kind in ("fetch", "xhr") and isinstance(target, str):
                     # Keep only a diagnostic flag. Do not log the URL, send the
                     # request or change a successful screenshot's status.
                     if "api" in urlsplit(target).path.lower().split("/"):
                         blocked_api = True
-                if allowed and total < 24 * MIB and permitted():
+                if allowed and total < MAX_PAGE and permitted():
                     try:
-                        data = fetch(
-                            target,
-                            kind,
-                            max(0.1, min(5, end - time.monotonic())),
-                            auto_trust,
-                            cfg.get("_page_status") if target == url else None,
-                        )
+                        if startup and target in startup_cache:
+                            data = startup_cache[target]
+                        else:
+                            data = fetch(
+                                target,
+                                startup or kind,
+                                max(0.1, min(5, end - time.monotonic())),
+                                auto_trust,
+                                cfg.get("_page_status") if target == url else None,
+                            )
+                            if startup:
+                                startup_cache[target] = data
                     except ssl.SSLCertVerificationError as exc:
                         raise CaptureError(
                             "Certificate verification failed. Check the certificate or enable "
@@ -411,6 +519,9 @@ def render(url, permitted, auto_trust=False, *, cfg):
                         ) from exc
                     except CaptureError:
                         raise
+                    except ScriptRedirect:
+                        script_redirect = True
+                        data = None
                     except (http.client.HTTPException, OSError, ValueError, zlib.error):
                         data = None
                     if isinstance(data, Redirect):
@@ -419,10 +530,20 @@ def render(url, permitted, auto_trust=False, *, cfg):
                             raise CaptureError("Update the screenshot service to follow this redirect.")
                         send(dict(reply, status=data.status, redirect=location))
                         continue
-                    if data and total + len(data[1]) <= 24 * MIB:
+                    if data and total + len(data[1]) <= MAX_PAGE:
                         mime, raw, status = data
                         total += len(raw)
-                        reply.update(mime=mime, data=base64.b64encode(raw).decode(), status=status)
+                        if document and status == 200:
+                            resources = login_resources(target, raw)
+                            if resources:
+                                reply["loginShell"] = True
+                        if startup == "signed-out-status" and status == 401:
+                            # Only the logged-out UniFi shell needs the public branding.
+                            resources[urljoin(nav.current, "/api/system")] = "public-json"
+                        if startup in ("setup-status", "signed-out-status"):
+                            reply.update(status=status, statusOnly=True)
+                        else:
+                            reply.update(asset_reply(mime, raw, status, msg.get("deflate") is True))
                 if document and "data" not in reply:
                     raise CaptureError("The destination did not return the expected HTML page.")
                 send(reply)
@@ -629,10 +750,14 @@ class Screenshots:
                 if png:
                     self._save(db, sid, url, png, version)
                     return
+                # A failed first capture belongs to one renderer revision. Keep
+                # the provenance of an older saved image if a refresh fails.
                 db.execute(
-                    """INSERT INTO screenshots(site,url,attempt,error) VALUES(?,?,?,?)
-                    ON CONFLICT(site) DO UPDATE SET error=excluded.error,attempt=excluded.attempt""",
-                    (sid, url, now(), error),
+                    """INSERT INTO screenshots(site,url,attempt,error,renderer) VALUES(?,?,?,?,?)
+                    ON CONFLICT(site) DO UPDATE SET error=excluded.error,attempt=excluded.attempt,
+                    renderer=CASE WHEN screenshots.captured IS NULL THEN excluded.renderer
+                                  ELSE screenshots.renderer END""",
+                    (sid, url, now(), error, version or ""),
                 )
                 app_log(db, f"Screenshot unavailable for website #{sid}. {error}", "warning")
         finally:
@@ -669,21 +794,26 @@ class Screenshots:
                 AND p.url=coalesce(nullif(s.landing,''),s.url)
                 WHERE s.state='online' AND s.checked>=?
                 AND (p.attempt IS NULL OR (p.source='upload' AND p.error='')
-                     OR (p.attempt<s.checked AND p.attempt<=?))
+                     OR (p.attempt<=? AND (p.attempt<s.checked OR
+                         (p.captured IS NULL AND p.error!='' AND ? AND coalesce(p.renderer,'')!=?))))
                 AND NOT EXISTS (SELECT 1 FROM screenshots b WHERE b.site=s.id AND b.blocked=1)
                 AND (? OR (p.captured IS NOT NULL AND p.source IN ('browser','legacy')))
                 AND (p.captured IS NULL OR p.source='upload' OR
                      (? AND (p.captured<=? OR p.source='legacy' OR (? AND p.renderer!=?))))
                 ORDER BY coalesce(s.landing_code,s.code)>=400, p.captured IS NOT NULL,
-                         s.favorite DESC, coalesce(p.attempt,0), s.id""",
+                         s.favorite DESC, CASE WHEN p.error=? THEN 0 ELSE 1 END,
+                         coalesce(p.attempt,0), s.id""",
                 (
                     since,
                     now() - 120,
+                    bool(self.navigation and self.revision),
+                    self.revision,
                     cfg["screenshot_mode"] == "scan",
                     hours,
                     now() - 3600 * hours,
                     self.navigation,
                     self.revision or self.version,
+                    API_BLOCKED,
                 ),
             )
             addresses = scope.ips(cfg["ranges"])

@@ -36,6 +36,29 @@ class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         hits.append(self.path)
         assert not self.headers.get("Cookie")
+        assert not self.headers.get("Authorization")
+        if self.path in ("/api/users/admin/check", "/api/users/self"):
+            self.send_response(204 if self.path.endswith("/check") else 401)
+            self.send_header("Set-Cookie", "example=must-not-return")
+            self.end_headers()
+            return
+        if self.path == "/webpack/shell/page:bootstrap.js":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript")
+            self.end_headers()
+            self.wfile.write(b"/*" + b"x" * screenshots.MAX_WIRE + b"*/")
+            self.wfile.write(b"""
+                (async()=>{
+                    const settings=await (await fetch("/api/settings/public")).json();
+                    const status=await (await fetch("/api/status")).json();
+                    const setup=await fetch("/api/users/admin/check");
+                    if(settings.ready&&status.ready&&setup.status===204&&!document.cookie){
+                        document.documentElement.style.background='rgb(31,114,187)';
+                        document.body.innerHTML='<h1>Login</h1><input type="password">';
+                    }
+                })()
+            """)
+            return
         if self.path in ("/begin", "/continue", "/loop"):
             status, location = {
                 "/begin": (301, "splash"),
@@ -47,6 +70,33 @@ class Page(BaseHTTPRequestHandler):
             self.end_headers()
             return
         kind, body = {
+            "/portal-sample": (
+                "text/html",
+                b'<title>Portainer</title><body ng-app="portainer">Loading...'
+                b'<script src="/webpack/shell/page:bootstrap.js"></script></body>',
+            ),
+            "/console-sample": (
+                "text/html",
+                b"""<title>UniFi OS</title><body><svg width="100" height="100"></svg>
+                <script src="/assets/ui.js"></script></body>""",
+            ),
+            "/assets/ui.js": (
+                "application/javascript",
+                b"""(async()=>{
+                    const user=await fetch("/api/users/self");
+                    const again=await fetch("/api/users/self?_=12345678");
+                    const brand=await (await fetch("/api/system")).json();
+                    if(brand.ready&&user.status===401&&again.status===401&&!(await user.text())){
+                        setTimeout(()=>{
+                            document.documentElement.style.background='rgb(37,130,143)';
+                            document.body.innerHTML='<h1>Sign in</h1><input type="password">';
+                        },3800);
+                    }
+                })()""",
+            ),
+            "/api/system": ("application/json", b'{"ready":true}'),
+            "/api/settings/public": ("application/json", b'{"ready":true}'),
+            "/api/status": ("application/json", b'{"ready":true}'),
             "/splash": (
                 "text/html",
                 b'<meta http-equiv="refresh" content="4;url=/portal"><body>Welcome</body>',
@@ -179,6 +229,29 @@ with ThreadingHTTPServer((ip, 0), Page) as server, tempfile.TemporaryDirectory()
         assert reason in info["error"], (info, hits)
         assert hits == ["/" + path], hits
         assert c.get("/api/sites/1/screenshot").data == final
+    for path, color, expected in [
+        (
+            "portal-sample",
+            (31, 114, 187),
+            [
+                "/webpack/shell/page:bootstrap.js",
+                "/api/settings/public",
+                "/api/status",
+                "/api/users/admin/check",
+            ],
+        ),
+        ("console-sample", (37, 130, 143), ["/assets/ui.js", "/api/users/self", "/api/system"]),
+    ]:
+        hits.clear()
+        with pics.store.open(True) as db:
+            db.execute("UPDATE sites SET url=?,code=200", (url + path,))
+        assert pics.start_next()
+        with pics.lock:
+            info = c.get("/api/sites/1/preview").json
+        assert info["captured"] and not info["error"], (info, hits)
+        assert hits == ["/" + path, *expected], hits
+        assert corner(c.get("/api/sites/1/screenshot").data) == bytes(color), hits
+    print("Isolated login pages rendered after public startup reads and a large script.")
     server.shutdown()
     print(
         "Chromium rendered JavaScript and CSS to the expected pixels without cookies or unsafe requests."

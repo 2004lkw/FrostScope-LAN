@@ -43,9 +43,9 @@ function pictureStatus(s,p){
 
 function picture(s,p,compact=false){
   const image=p.captured?`<button class="shotImage" type="button" data-do="shot-open" data-id="${s.id}" aria-label="Enlarge screenshot">
-    <img src="${shotURL(s,p.captured)}" alt="${esc(nameOf(s))}"><span>${icon("open",14)} Enlarge</span></button>`:
+    <img src="${shotURL(s,p.captured)}" width="1280" height="800" alt="${esc(nameOf(s))}"><span>${icon("open",14)} Enlarge</span></button>`:
     !p.blocked&&(db.settings.screenshot_mode==="off"||!p.browser)?textPreview(p.excerpt):"";
-  const status=pictureStatus(s,p);
+  const status=!compact&&p.error&&!p.busy&&!p.captured&&!p.blocked?p.error:pictureStatus(s,p);
   const tools=compact||!p.allowed?"":`<div class="row wrap shotTools">
     ${p.eligible&&!p.busy?btn("shot-refresh",p.captured?"Refresh screenshot":"Capture screenshot","sync","",s.id):""}
     ${btn(p.blocked?"shot-allow":"shot-block",p.blocked?"Allow screenshots":"Disable for this site",null,"quiet",s.id)}</div>`;
@@ -73,18 +73,23 @@ async function loadPicture(s,box,action,check,after){
 
 function hidePreview(){
   clearTimeout(tipTimer);clearTimeout(previewLeave);previewKey++;
-  $("#tip").hidden=true;
-  $("#tip").replaceChildren();
+  const tip=$("#tip");
+  tip.hidden=true;
+  tip.replaceChildren();
+  if(tip.parentElement===$("#modal"))document.body.append(tip);
 }
 async function showPreview(link){
-  const s=find(link.dataset.site);
-  if(!s||!db.settings.previews||!link.isConnected||$("#modal").open)return;
+  const s=find(link.dataset.site),dialog=$("#modal");
+  if(!s||!db.settings.previews||!link.isConnected)return;
+  if(dialog.open&&!link.closest("#modal .hostDetail"))return;
   const key=++previewKey,tip=$("#tip");
+  // Modal dialogs put the rest of the document behind an inert backdrop.
+  if(dialog.open)dialog.append(tip);
   tip.innerHTML=`<div class="section"><strong>${esc(nameOf(s))}</strong>${badge(s)}</div>
     ${s.label?`<small class="named">${esc(s.label)}</small>`:""}<div id="hoverPicture" class="shotBox"></div>
     <div class="mono">${esc(addressOf(s))} · HTTP ${statusOf(s)}${s.latency!=null?` · ${s.latency} ms`:""}</div>
     ${reverseLabel(s)}<small>Last seen ${esc(date(s.last))}</small>`;
-  const active=()=>key===previewKey&&link.isConnected;
+  const active=()=>key===previewKey&&link.isConnected&&dialog.open===dialog.contains(link);
   await loadPicture(s,$("#hoverPicture"),undefined,active,()=>{
     tip.hidden=false;
     const b=link.getBoundingClientRect();
@@ -108,6 +113,7 @@ for(const name of ["pointerout","focusout"])document.addEventListener(name,e=>{
 document.addEventListener("DOMContentLoaded",()=>{
   $("#tip").addEventListener("pointerenter",()=>clearTimeout(previewLeave));
   $("#tip").addEventListener("pointerleave",hidePreview);
+  $("#modal").addEventListener("close",hidePreview);
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape")hidePreview()});
 window.addEventListener("scroll",e=>{if(!$("#tip").contains(e.target))hidePreview()},true);

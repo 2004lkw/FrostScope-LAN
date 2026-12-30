@@ -65,15 +65,15 @@ With **Automatic during scans**, FrostScope saves screenshots of eligible pages 
 
 **New installations** can use [compose-browser.yaml](../compose-browser.yaml). To add screenshots to an existing dashboard, [back up the volume](maintenance.md#backups), update the dashboard, then copy the `frostscope-browser` service, the dashboard’s dependency and `frostscope-browser:/run/frostscope:ro` mount, and the browser volume declaration. Redeploy when idle.
 
-**Offline Docker hosts** can use [portainer-browser.yaml](../portainer-browser.yaml) and the [release archives](https://github.com/2004lkw/FrostScope-LAN/releases/tag/v0.12.0) for their architecture. An existing installation only needs the new `FrostScope-browser-ARCH.tar.gz` container image imported before step 3. Keep `pull_policy: never` for offline use.
+**Offline Docker hosts** can use [portainer-browser.yaml](../portainer-browser.yaml) and the [release archives](https://github.com/2004lkw/FrostScope-LAN/releases/tag/v0.12.1) for their architecture. An existing installation only needs the new `FrostScope-browser-ARCH.tar.gz` container image imported before step 3. Keep `pull_policy: never` for offline use.
 
 ### Load the screenshot service from GitHub
 
 If the host can pull from the GitHub registry, use `pull_policy: missing` and the image tag in step 2. Otherwise, run the following on the Docker host with Python 3.9+ and OpenSSL 3 or the Python `cryptography` package.
 
 ```sh
-curl -fsSL https://github.com/2004lkw/FrostScope-LAN/releases/download/v0.12.0/frostscope_images.py -o frostscope_images.py
-python3 frostscope_images.py 0.12.0 --apply
+curl -fsSL https://github.com/2004lkw/FrostScope-LAN/releases/download/v0.12.1/frostscope_images.py -o frostscope_images.py
+python3 frostscope_images.py 0.12.1 --apply
 ```
 
 The [image loader](../tools/frostscope_images.py) detects AMD64 or ARM64, verifies the signed release manifest, checks the download, and loads the screenshot image directly into Docker. Continue with step 2 above to activate it. It never restarts containers or edits the stack.
@@ -84,9 +84,11 @@ Omit `--apply` to preview the tags. For a new installation, add `--load both` to
 
 Each capture starts in a fresh, signed-out Chromium session. FrostScope follows up to eight redirects on the same IP through permitted web ports, including HTTP redirects, page refreshes and JavaScript navigation. It waits for the destination to render. If a redirect is blocked, loops or returns a blank page, the previous good image stays available for that site.
 
-The isolated browser gets the page and permitted static files through the dashboard. It cannot use your cookies, enter credentials or submit forms. Sites that require external sign-in, session tokens, device API calls or external assets may look incomplete or have no preview.
+The isolated browser gets the page and permitted files through the dashboard. For recognized Portainer and UniFi OS login pages, FrostScope also permits a short list of anonymous startup reads on the same origin. Account and setup checks return only an HTTP status to Chromium. No cookies or credentials are forwarded and form submissions are blocked. Pages that depend on a session, external assets or other device APIs may still have incomplete or missing previews.
 
-**Approve per site** requires **Capture screenshot** before the first image is saved. **Disable for this site** removes the saved image and stops further captures. An HTML error page such as a 404 can have a screenshot. API responses and authentication prompts do not. See **Logs → Application** for failed captures.
+**Approve per site** requires **Capture screenshot** before the first image is saved. **Disable for this site** removes the saved image and stops further captures. An HTML error page such as a 404 can have a screenshot. API responses and browser authentication prompts do not. Open website details or **Logs → Application** for the reason a capture failed.
+
+In automatic mode, a change to the capture code gives recently checked websites with a failed first image another attempt after the cooldown. Hovering over a website port in **Full Network** or device details shows the saved image immediately.
 
 **Auto-trust certificates** is off by default. For a self-signed login page on a trusted network, enable it under **Settings → Workspace → Website previews**, save settings, then refresh the screenshot. This skips certificate and hostname verification for all HTTPS screenshots, including redirects to HTTPS. It does not install a certificate or change discovery, add-on or updater connections. Leave it off when you need to verify the site's identity.
 
