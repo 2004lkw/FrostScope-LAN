@@ -282,7 +282,7 @@ function networkDetails(ip) {
     ${h.dns_aliases?.length?`<h3>Saved Pi-hole names</h3>${esc(h.dns_aliases.join(" · "))}`:""}
     ${insightDetails(h)}
     ${h.checked?`<small>Checked ${esc(date(h.checked))} · Last reply ${esc(date(h.last))}</small>`:""}
-    ${h.excluded?"":`<h3>Websites</h3>${web.map(s=>`<div class="event"><div class="row">${snapshot?"":btn("devices-site",(s.favorite?"Remove favorite website ":"Favorite website ")+s.port,"star","only quiet "+(s.favorite?"gold":""),s.id)}${webAt(s,s.label||nameOf(s))}${snapshot?"":noteButton(s)}</div>${snapshot?`<span>Port ${s.port}</span>`:`<a href="#site/${s.id}" data-do="close">Port ${s.port} · Details</a>`}</div>`).join("")||"<small>No responding websites</small>"}
+    ${h.excluded?"":`<h3>Websites</h3>${web.map(s=>`<div class="event"><div class="row">${snapshot?"":btn("devices-site",(s.favorite?"Remove favorite website ":"Favorite website ")+s.port,"star","only quiet "+(s.favorite?"gold":""),s.id)}${webAt(s,s.label||nameOf(s))}${snapshot?"":noteButton(s)}</div>${snapshot?`<span>Port ${s.port}</span>`:`<a href="#site/${s.id}" data-do="close" data-site="${s.id}">Port ${s.port} · Details</a>`}</div>`).join("")||"<small>No responding websites</small>"}
     ${servicesOn()?`<h3>Services</h3>${h.services.map(s=>`<div class="event"><div class="row"><b>${esc(s.name)}</b>${snapshot?"":noteButton(s)}</div><span>${s.port}/${s.transport} · ${s.transport==="UDP"?"SNMPv3 reply":"TCP open"}</span></div>`).join("")||"<small>No responding services</small>"}`:""}`}
   </div>`);
 }

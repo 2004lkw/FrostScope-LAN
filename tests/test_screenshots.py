@@ -7,7 +7,7 @@ import tempfile
 import threading
 import unittest
 import zlib
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from frostscope import scope, screenshots, store
 from frostscope.app import create
@@ -19,6 +19,59 @@ IMAGE = "/api/sites/1/screenshot"
 
 
 class NavigationTests(unittest.TestCase):
+    def test_versioned_login_files_have_literal_path_and_type_exceptions(self):
+        stamp = "?timeVersion=1234567890123"
+        for path, kind in (("css/reset.css", "stylesheet"), ("js/CGI-API.js", "script")):
+            self.assertTrue(screenshots.resource(URL, URL + path + stamp, kind))
+            for suffix in ("", "?action=1", stamp + "&action=1", "?timeVersion=doit"):
+                self.assertFalse(screenshots.resource(URL, URL + path + suffix, kind))
+            self.assertFalse(screenshots.resource(URL, URL + path + stamp, "fetch"))
+            self.assertFalse(screenshots.resource(URL, URL + "other/" + path + stamp, kind))
+            self.assertFalse(
+                screenshots.resource(URL, URL.replace("http:", "https:") + path + stamp, kind)
+            )
+
+    def test_only_static_connections_are_reused_within_one_capture(self):
+        def connection():
+            conn = MagicMock()
+            response = conn.getresponse.return_value
+            response.status = 200
+            response.will_close = False
+            response.getheader.side_effect = {
+                "Content-Type": "application/javascript",
+                "Content-Encoding": "gzip",
+                "Set-Cookie": "ignored",
+            }.get
+            response.read.return_value = gzip.compress(b"example")
+            return conn
+
+        first, second, separate, replacement = (connection() for _ in range(4))
+        with patch.object(
+            screenshots.http.client, "HTTPConnection", side_effect=[first, second, separate, replacement]
+        ) as connect:
+            with screenshots.asset_connections() as idle:
+                for name in ("one.js", "two.js"):
+                    self.assertEqual(
+                        screenshots.fetch(URL + name, "script", 3, idle=idle)[1], b"example"
+                    )
+                self.assertEqual(connect.call_count, 1)
+                first.sock.settimeout.assert_called_with(3)
+                self.assertNotIn("Cookie", first.request.call_args.kwargs["headers"])
+                self.assertNotIn("Authorization", first.request.call_args.kwargs["headers"])
+                screenshots.fetch("http://" + IP + ":8080/file.js", "script", 3, idle=idle)
+                screenshots.fetch(URL + "api/status", "public-json", 3, idle=idle)
+                self.assertEqual(connect.call_count, 3)
+                separate.close.assert_called_once()
+                first.getresponse.side_effect = screenshots.http.client.RemoteDisconnected()
+                self.assertEqual(
+                    screenshots.fetch(URL + "three.js", "script", 3, idle=idle)[1], b"example"
+                )
+                self.assertEqual(connect.call_count, 4)
+                first.close.assert_called_once()
+                replacement.close.assert_called_once()
+                second.close.assert_not_called()
+            second.close.assert_called_once()
+
     def test_portainer_reads_follow_the_actual_document_and_base_path(self):
         html = b'<title>Portainer</title><body ng-app="portainer">'
         base = "https://" + IP + ":9443/console/"
@@ -417,6 +470,9 @@ class BrowserTests(unittest.TestCase):
             self.assertIsNone(screenshots.fetch(URL, "document", 1, expected_error=400))
             self.assertIsNone(screenshots.fetch(URL, "script", 1, expected_error=404))
             self.assertEqual(screenshots.fetch(URL, "document", 1, expected_error=404)[2], 404)
+            response.read.return_value = b""
+            with self.assertRaisesRegex(screenshots.CaptureError, "HTTP 404 returned an empty page"):
+                screenshots.fetch(URL, "document", 1, expected_error=404)
 
     def test_same_origin_static_assets_only(self):
         self.assertTrue(screenshots.resource(URL, URL, "document"))

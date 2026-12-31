@@ -515,6 +515,8 @@ dialog:has(#largePicture){width:min(96vw,1240px)}
 .wifiBars i:nth-child(5){height:14px}
 
 /* Use the width available to the table, including after a sidebar change. */
+#clientUpdate{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:12}
+#clientUpdate button{box-shadow:0 5px 20px #0007}
 #deviceRows{container:devices / inline-size}
 .deviceHeading{gap:10px}
 .deviceSortPicker{display:none;align-items:center;gap:6px;margin-left:auto}

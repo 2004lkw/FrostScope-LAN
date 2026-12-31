@@ -11,6 +11,7 @@ import struct
 import threading
 import time
 import zlib
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 from typing import NamedTuple
@@ -258,6 +259,12 @@ def resource(root, url, kind):
     path = url.path
     if kind in ("stylesheet", "script") and path.lower().endswith((".css", ".js")):
         path = path.replace("/jquery_api/", "/jquery/")
+    # These versioned login assets are literal files. Do not generalize the
+    # exception to reset routes, API directories or other query parameters.
+    if (kind, path) in (("stylesheet", "/css/reset.css"), ("script", "/js/CGI-API.js")) and re.fullmatch(
+        r"timeVersion=[0-9]{10,13}", url.query
+    ):
+        path = "/static/login"
     # Legacy login forms draw the password field and button using PNGs.
     # Permit these artwork names only in image directories with no arguments.
     if kind == "image" and not url.query:
@@ -317,11 +324,25 @@ def startup_kind(resources, target, kind):
     return resources.get(target)
 
 
-def fetch(url, kind, timeout, auto_trust=False, expected_error=None):
+@contextmanager
+def asset_connections():
+    """Keep anonymous static file connections only for this render."""
+    idle = {}
+    try:
+        yield idle
+    finally:
+        for conn in idle.values():
+            conn.close()
+
+
+def fetch(url, kind, timeout, auto_trust=False, expected_error=None, *, idle=None):
     """Anonymous GET. No inherited cookies, redirects, proxy, auth or client headers."""
     u = urlsplit(url)
     host = str(scope.private(u.hostname))
-    conn = (
+    reuse = idle is not None and kind in ("script", "stylesheet", "image", "font")
+    key = (u.scheme, host, u.port, auto_trust)
+    prior = idle.pop(key, None) if reuse else None
+    conn = prior or (
         http.client.HTTPSConnection(
             host, u.port, timeout=timeout, context=probe.TLS if auto_trust else verified_tls()
         )
@@ -329,17 +350,27 @@ def fetch(url, kind, timeout, auto_trust=False, expected_error=None):
         else http.client.HTTPConnection(host, u.port, timeout=timeout)
     )
     try:
-        conn.request(
-            "GET",
-            (u.path or "/") + ("?" + u.query if u.query else ""),
-            headers={
-                "User-Agent": "Mozilla/5.0 FrostScope-Preview",
-                "Accept": "*/*",
-                "Accept-Encoding": "identity",
-                "Connection": "close",
-            },
-        )
-        res = conn.getresponse()
+        try:
+            if prior is not None:
+                conn.timeout = timeout
+                conn.sock.settimeout(timeout)
+            conn.request(
+                "GET",
+                (u.path or "/") + ("?" + u.query if u.query else ""),
+                headers={
+                    "User-Agent": "Mozilla/5.0 FrostScope-Preview",
+                    "Accept": "*/*",
+                    "Accept-Encoding": "gzip, deflate" if reuse else "identity",
+                    "Connection": "keep-alive" if reuse else "close",
+                },
+            )
+            res = conn.getresponse()
+        except (ConnectionResetError, BrokenPipeError):
+            if prior is None:
+                raise
+            # A device may silently retire a keep-alive socket. Retry this
+            # single static GET on a fresh connection without pooling.
+            return fetch(url, kind, timeout, auto_trust, expected_error)
         if kind == "script" and res.status in probe.REDIRECTS:
             raise ScriptRedirect
         # These login decisions need only a status. Never relay a user response,
@@ -375,6 +406,10 @@ def fetch(url, kind, timeout, auto_trust=False, expected_error=None):
                 return None
             limit = MAX_STARTUP
         data = res.read(limit + 1)
+        if not data and kind == "document":
+            raise CaptureError(
+                f"HTTP {res.status} returned an empty page. There was nothing to capture."
+            )
         if not data or len(data) > limit:
             return None
         encoding = res.getheader("Content-Encoding", "identity").strip().lower()
@@ -396,9 +431,12 @@ def fetch(url, kind, timeout, auto_trust=False, expected_error=None):
                 mime = "application/javascript"
             elif kind == "stylesheet" and u.path.lower().endswith(".css"):
                 mime = "text/css"
+        if reuse and not res.will_close and conn.sock is not None and res.isclosed():
+            idle[key] = conn
         return mime, data, res.status
     finally:
-        conn.close()
+        if not reuse or idle.get(key) is not conn:
+            conn.close()
 
 
 def asset_reply(mime, raw, status, compressed):
@@ -422,7 +460,7 @@ def render(url, permitted, auto_trust=False, *, cfg):
     resources = {}
     startup_cache = {}
     nav = Navigation(url, cfg)
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, asset_connections() as idle:
         sock.settimeout(2)
         sock.connect(str(SOCKET))
         with sock.makefile("rb") as reader:
@@ -509,6 +547,7 @@ def render(url, permitted, auto_trust=False, *, cfg):
                                 max(0.1, min(5, end - time.monotonic())),
                                 auto_trust,
                                 cfg.get("_page_status") if target == url else None,
+                                idle=idle,
                             )
                             if startup:
                                 startup_cache[target] = data

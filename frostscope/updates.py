@@ -19,7 +19,7 @@ from .store import app_log, event, get, now, put
 
 REPO = "2004lkw/FrostScope-LAN"
 HOME = "https://github.com/" + REPO + "/releases"
-API = "https://api.github.com/repos/" + REPO + "/releases/latest"
+API = "https://api.github.com/repos/" + REPO + "/releases?per_page=10"
 
 
 class GitHubOnly(HTTPRedirectHandler):
@@ -90,14 +90,36 @@ def download(url, limit):
         raise ReleaseError(message) from exc
 
 
+def newest_stable(releases):
+    """Build completion order and GitHub's Latest label can disagree with version order."""
+    if not isinstance(releases, list):
+        raise ValueError("Unexpected release metadata.")
+    best, selected = (), None
+    for release in releases:
+        if (
+            not isinstance(release, dict)
+            or release.get("draft") is not False
+            or release.get("prerelease") is not False
+        ):
+            continue
+        tag = release.get("tag_name")
+        if not isinstance(tag, str) or not tag.startswith("v"):
+            continue
+        try:
+            number = version(tag[1:])
+        except ValueError:
+            continue
+        if number > best:
+            best, selected = number, release
+    return selected
+
+
 def latest():
     try:
-        data = json.loads(download(API, 512 * 1024))
-        name = data["tag_name"]
-        if data["prerelease"] or data["draft"] or not name.startswith("v"):
-            raise ValueError
-        version(name[1:])
-        return name[1:], any(
+        data = newest_stable(json.loads(download(API, 2 * 1024 * 1024)))
+        if data is None or not isinstance(data.get("assets"), list):
+            raise ValueError("No stable release metadata.")
+        return data["tag_name"][1:], any(
             item["name"] == ASSET and item["state"] == "uploaded" for item in data["assets"]
         )
     except (KeyError, AttributeError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:

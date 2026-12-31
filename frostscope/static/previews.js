@@ -36,6 +36,7 @@ function pictureStatus(s,p){
   if(p.captured||db.settings.screenshot_mode==="off")return "";
   if(!p.allowed)return "This address is outside the allowed preview scope.";
   if(s.state!=="online")return "Offline · No saved screenshot";
+  if(!p.busy&&/^HTTP \d{3} returned an empty page\./.test(p.error))return `HTTP ${statusOf(s)} · Empty response`;
   if(db.settings.screenshot_mode==="manual")return "No saved screenshot";
   if(p.browser&&!p.eligible)return `HTTP ${s.landing_code||s.code||"unknown"} · No screenshot available`;
   return "Not available until the current or next scan completes.";
@@ -45,7 +46,7 @@ function picture(s,p,compact=false){
   const image=p.captured?`<button class="shotImage" type="button" data-do="shot-open" data-id="${s.id}" aria-label="Enlarge screenshot">
     <img src="${shotURL(s,p.captured)}" width="1280" height="800" alt="${esc(nameOf(s))}"><span>${icon("open",14)} Enlarge</span></button>`:
     !p.blocked&&(db.settings.screenshot_mode==="off"||!p.browser)?textPreview(p.excerpt):"";
-  const status=!compact&&p.error&&!p.busy&&!p.captured&&!p.blocked?p.error:pictureStatus(s,p);
+  const status=!compact&&p.error&&!p.busy&&!p.blocked?p.error:pictureStatus(s,p);
   const tools=compact||!p.allowed?"":`<div class="row wrap shotTools">
     ${p.eligible&&!p.busy?btn("shot-refresh",p.captured?"Refresh screenshot":"Capture screenshot","sync","",s.id):""}
     ${btn(p.blocked?"shot-allow":"shot-block",p.blocked?"Allow screenshots":"Disable for this site",null,"quiet",s.id)}</div>`;

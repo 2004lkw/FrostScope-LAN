@@ -495,8 +495,18 @@ function runs(){
   (db.runs.length?`<div class="tablebox"><table><thead><tr><th>Scan</th><th>Status</th><th>Checks</th><th>Web responses</th><th>Service responses</th><th>Ping replies</th><th>New sites</th><th>Duration</th><th></th></tr></thead><tbody>
   ${db.runs.map(r=>`<tr data-anchor="run-${r.id}"><td><b class="capitalize">${esc(r.mode)}</b> #${r.id}<small>${date(r.started)}</small></td><td>${esc(r.state)}</td><td>${num(r.done)} / ${num(r.total)}</td><td>${r.mode==="services"?"—":num(r.hits)}</td><td>${r.service_checks?`${num(r.service_hits)} / ${num(r.service_checks)}`:"—"}</td><td>${runPings(r)}</td><td>${r.mode==="services"?"—":num(r.added)}</td><td>${Math.round((r.ended||Date.now()/1000)-r.started)}s</td><td>${btn("run","Results","detail","",r.id)}</td></tr>`).join("")}</tbody></table></div>`:empty("No scans yet","Run a scan or review the schedule in Settings."));
 }
+let pageVersion;
+function checkClientVersion(version){
+  // Keep the open tab intact until the user has finished any edits.
+  const banner=$("#clientUpdate");
+  if(!banner)return;
+  pageVersion??=version;
+  banner.hidden=!version||pageVersion===version;
+  if(!banner.hidden)banner.querySelector("button").textContent=`Refresh to load FrostScope v${version}`;
+}
 async function refresh(){
   db=await api("state");
+  checkClientVersion(db.version);
   if(!db.settings.pihole&&dnsUI.info)resetDNS();
   if(!db.settings.unifi&&insightsUI.info)resetInsights();
   if(snapshot && (snapshot.ts<Date.now()/1000-2592000 || snapshot.privacy!==privacyKey()))snapshot=null;
@@ -629,6 +639,7 @@ async function action(b){
   if(op.startsWith("unifi-"))return insightsAction(op,id);
   if(op.startsWith("devices-"))return deviceAction(op,id);
   switch(op){
+    case "refresh-client":location.reload();break;
     case "logout": await api("logout",{});lock();break;
     case "menu":setMenu(true);break;
     case "sidebar":toggleSidebar();break;
@@ -829,7 +840,7 @@ setInterval(async()=>{
 },1000);
 (async()=>{
   try{
-    const state=await api("session");setupLogin(state.setup);
+    const state=await api("session");pageVersion=state.version;setupLogin(state.setup);
     if(state.ok)await reload();
     else lock();
   }catch(err){lock();$("#loginError").textContent=err.message}

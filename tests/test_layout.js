@@ -34,6 +34,21 @@ function dashboard(storage = new Map(), compact = false) {
   return {app, classes, toggle, drawer, mobile, screen, main, focus, events, elements};
 }
 
+test("a newly installed version offers one refresh without discarding work in the open tab",()=>{
+  const {app,elements}=dashboard();
+  const button={};
+  const banner=elements["#clientUpdate"]={querySelector:()=>button};
+  app.checkClientVersion("0.12.1");
+  assert.equal(banner.hidden,true);
+  app.checkClientVersion("0.12.2");
+  assert.equal(banner.hidden,false);
+  assert.match(button.textContent,/Refresh.*0\.12\.2/);
+  app.checkClientVersion("0.12.2");
+  assert.equal(banner.hidden,false);
+  app.checkClientVersion("0.12.1");
+  assert.equal(banner.hidden,true);
+});
+
 test("wide sidebar preference survives a reload and overrides the screen default", () => {
   const saved = new Map();
   const desktop = dashboard(saved);
@@ -254,6 +269,8 @@ test("website previews use browser captures and refresh without file controls",a
   assert.match(app.picture(site,failed),/A script &lt;redirected&gt;/);
   assert.doesNotMatch(app.picture(site,failed,true),/redirected/);
   assert.match(app.picture(site,{...photo,error:failed.error}),/Last successful capture/);
+  assert.match(app.picture(site,{...photo,error:failed.error}),/A script &lt;redirected&gt;/);
+  assert.match(app.picture({...site,code:404},{...failed,error:"HTTP 404 returned an empty page."},true),/404 · Empty response/);
   const pending=app.picture(site,{...photo,captured:null,busy:true,error:"Try again shortly."},true);
   const refreshing=app.picture(site,{...photo,busy:true,error:"Try again shortly."},true);
   assert.match(unavailable,/current or next scan completes/);

@@ -77,13 +77,22 @@ class Page(BaseHTTPRequestHandler):
             ),
             "/console-sample": (
                 "text/html",
-                b"""<title>UniFi OS</title><body><svg width="100" height="100"></svg>
-                <script src="/assets/ui.js"></script></body>""",
+                b"""<title>UniFi OS</title><body>Loading...
+                <script src="/assets/ui.ab1234fe.js"></script></body>""",
             ),
-            "/assets/ui.js": (
+            "/console-login": (
+                "text/html",
+                b"""<title>UniFi OS</title><body><svg width="100" height="100"></svg>
+                <script src="/assets/ui.ab1234fe.js"></script></body>""",
+            ),
+            "/assets/ui.ab1234fe.js": (
                 "application/javascript",
                 b"""(async()=>{
                     const user=await fetch("/api/users/self");
+                    if(location.pathname==="/console-sample"&&user.status===401){
+                        location.replace("/console-login");
+                        return;
+                    }
                     const again=await fetch("/api/users/self?_=12345678");
                     const brand=await (await fetch("/api/system")).json();
                     if(brand.ready&&user.status===401&&again.status===401&&!(await user.text())){
@@ -240,7 +249,19 @@ with ThreadingHTTPServer((ip, 0), Page) as server, tempfile.TemporaryDirectory()
                 "/api/users/admin/check",
             ],
         ),
-        ("console-sample", (37, 130, 143), ["/assets/ui.js", "/api/users/self", "/api/system"]),
+        (
+            "console-sample",
+            (37, 130, 143),
+            [
+                "/assets/ui.ab1234fe.js",
+                "/api/users/self",
+                "/console-login",
+                "/api/users/self",
+                "/api/system",
+            ],
+        ),
+        # New captures have a fresh cache, even for the same origin and asset.
+        ("console-login", (37, 130, 143), ["/assets/ui.ab1234fe.js", "/api/users/self", "/api/system"]),
     ]:
         hits.clear()
         with pics.store.open(True) as db:

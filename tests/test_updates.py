@@ -20,13 +20,42 @@ import package_app
 from frostscope import VERSION
 from frostscope.app import create
 from frostscope.store import get
-from frostscope.updates import API, ReleaseError, download
+from frostscope.updates import API, ReleaseError, download, latest
 
 NEXT = "999.1.0"
 PASSWORD = "ephemeral-local-fixture"
 
 
 class DownloadTests(unittest.TestCase):
+    def test_release_selection_and_promotion_ignore_publication_order(self):
+        assets = [{"name": launcher.ASSET, "state": "uploaded"}]
+
+        def published(tag, **overrides):
+            return dict(
+                {"tag_name": tag, "draft": False, "prerelease": False, "assets": assets}, **overrides
+            )
+
+        releases = [
+            published("v0.12.9"),
+            published("v0.13.1", draft=True),
+            published("v0.13.0", prerelease=True),
+            published("v0.12.10"),
+            published("v0.12.11", assets=[{"name": "other.fsu", "state": "uploaded"}]),
+            published("nightly"),
+            published("v1.0.0-rc"),
+        ]
+        for entries in (releases, list(reversed(releases))):
+            with patch("frostscope.updates.download", return_value=json.dumps(entries).encode()):
+                self.assertEqual(latest(), ("0.12.11", False))
+            self.assertFalse(package_app.promote(entries, "0.12.9"))
+            self.assertTrue(package_app.promote(entries, "0.12.12"))
+        self.assertTrue(package_app.promote([], "0.12.1"))
+        with patch("frostscope.updates.download", return_value=json.dumps(releases[:4]).encode()):
+            self.assertEqual(latest(), ("0.12.10", True))
+        with patch("frostscope.updates.download", return_value=b"[]"):
+            with self.assertRaises(ValueError):
+                latest()
+
     def test_transport_diagnostics_hide_sensitive_details(self):
         cases = [
             (URLError(socket.gaierror(-3, "private")), "DNS"),
@@ -80,12 +109,14 @@ class UpdateTests(unittest.TestCase):
         self.updates = self.app.extensions["updates"]
         self.releases = self.updates.releases
         self.meta = json.dumps(
-            {
-                "tag_name": "v" + NEXT,
-                "draft": False,
-                "prerelease": False,
-                "assets": [{"name": launcher.ASSET, "state": "uploaded"}],
-            }
+            [
+                {
+                    "tag_name": "v" + NEXT,
+                    "draft": False,
+                    "prerelease": False,
+                    "assets": [{"name": launcher.ASSET, "state": "uploaded"}],
+                }
+            ]
         ).encode()
         self.blob = package_app.bundle(self.key, NEXT)
         self.network = self.enterContext(

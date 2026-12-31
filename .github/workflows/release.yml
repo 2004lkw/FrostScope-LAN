@@ -5,6 +5,9 @@ on:
 permissions:
   contents: write
   packages: write
+concurrency:
+  group: frostscope-publish
+  queue: max
 jobs:
   package:
     runs-on: ubuntu-latest
@@ -85,4 +88,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "FrostScope $GITHUB_REF_NAME" --notes-file RELEASE.md FrostScope-images.signed tools/frostscope_images.py FrostScope-*.tar.gz FrostScope-*.fsu SHA256SUMS compose.yaml portainer-offline.yaml compose-browser.yaml portainer-browser.yaml
+          set -euo pipefail
+          # A delayed build of an older tag must not replace the latest release.
+          promote="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '[.[] | {tag_name, draft, prerelease}]' | python package_app.py promote)"
+          gh release create "$GITHUB_REF_NAME" --latest="$promote" --verify-tag --title "FrostScope $GITHUB_REF_NAME" --notes-file RELEASE.md FrostScope-images.signed tools/frostscope_images.py FrostScope-*.tar.gz FrostScope-*.fsu SHA256SUMS compose.yaml portainer-offline.yaml compose-browser.yaml portainer-browser.yaml

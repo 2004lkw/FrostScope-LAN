@@ -92,6 +92,10 @@ export async function capture(chromium,client,url,pending,navigation){
     await session.send("Page.enable");
     const frame=(await session.send("Page.getFrameTree")).frameTree.frame.id;
     const nav={origin:initial.origin,loading:true,failed:false,documents:0,generation:0,committed:0,activity:0};
+    // Login redirects often load the same versioned bundles a second time.
+    // Only reuse files already approved for this exact URL in this capture.
+    const assets=new Map();
+    let cachedBytes=0;
     page.on("framenavigated",f=>{
       if(f!==page.mainFrame())return;
       nav.generation++;
@@ -124,7 +128,11 @@ export async function capture(chromium,client,url,pending,navigation){
           nav.generation++;
         }else if(!nav.documents)return deny();
         const id=++serial;
-        const reply=await new Promise(resolve=>{
+        const reusable=["script","stylesheet","font"].includes(kind)&&!target.search&&
+          /[a-f0-9]{8,64}\.(?:m?js|css|woff2?)$/i.test(target.pathname);
+        const key=kind+" "+target.href;
+        const cached=reusable&&assets.get(key);
+        const reply=cached||await new Promise(resolve=>{
           pending.set(id,resolve);
           client.write(JSON.stringify({id,get:target.href,kind,navigation,deflate:true})+"\n");
         });
@@ -144,6 +152,10 @@ export async function capture(chromium,client,url,pending,navigation){
         if(!reply.data)return deny();
         const body=reply.deflated?
           inflateSync(Buffer.from(reply.data,"base64"),{maxOutputLength:16*1024*1024}).toString("base64"):reply.data;
+        if(reusable&&!cached&&reply.status===200&&cachedBytes+body.length<=24*1024*1024){
+          assets.set(key,{mime:reply.mime,data:body});
+          cachedBytes+=body.length;
+        }
         nav.activity=Date.now();
         if(doc){nav.origin=target.origin;nav.loginShell=reply.loginShell===true}
         const status=doc&&[400,404].includes(reply.status)?reply.status:200;

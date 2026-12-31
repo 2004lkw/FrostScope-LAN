@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import launcher
 from frostscope import VERSION, renderer
+from frostscope.updates import newest_stable
 
 
 def capture_release(key, tag):
@@ -61,9 +62,17 @@ def image_manifest(key, root=launcher.ROOT):
     return key.sign(data) + data
 
 
+def promote(releases, tag=VERSION):
+    latest = newest_stable(releases)
+    return latest is None or launcher.version(tag) >= launcher.version(latest["tag_name"][1:])
+
+
 if __name__ == "__main__":
     if os.getenv("GITHUB_REF_NAME") != "v" + VERSION:
         raise SystemExit("The release tag must match the application version.")
+    if sys.argv[1:] == ["promote"]:
+        print("true" if promote(json.load(sys.stdin)) else "false")
+        raise SystemExit(0)
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(os.environ.pop("FROSTSCOPE_RELEASE_KEY")))
     if sys.argv[1:] == ["images"]:
         manifest = image_manifest(key)
